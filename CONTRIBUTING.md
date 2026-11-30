@@ -13,7 +13,7 @@
    - 04번: 기능이 중간중간 잘 동작하는지 확인하는 테스트 목록
    - 05번: 한 부분이 고장 났을 때 어떻게 알아채고 대비할지 정리한 표
 
-> 💡 경보 4단계(정상·주의·경보·대피)와 전환 규칙, 기준값은 깃허브에서 [`docs/02-state-machine.md`](docs/02-state-machine.md)를 열면 그림으로 볼 수 있어요.
+> 💡 3단계(정상·경고·대피)와 조치 흐름, 기준값은 깃허브에서 [`docs/02-state-machine.md`](docs/02-state-machine.md)를 열면 그림으로 볼 수 있어요.
 
 ---
 
@@ -27,24 +27,24 @@
 ├─ docs/                  ★ 정식 문서
 │  ├─ 00-project-guide.md   OT 가이드 요약 — 목표·일정·제출물·평가 기준 (최우선 기준)
 │  ├─ 01-requirements.md    요구사항 (REQ 번호)
-│  ├─ 02-state-machine.md   경보 단계·전환 규칙 (그림)
+│  ├─ 02-state-machine.md   단계·조치 흐름 (그림)
 │  ├─ 03-interface.md       클래스 간 데이터·DB 기록 형식·핀 할당
 │  ├─ 04-test-cases.md      테스트 (테스트 시작 후 작성)
 │  ├─ 05-fmea.md            위험성 검토 (테스트 시작 후 작성)
 │  ├─ 06-system-design.md   구조·파이프라인·모델·부품 선정 근거
 │  ├─ 07-performance.md     정확도·지연시간 측정 결과
-│  ├─ 08-progress-log.md    수행 경과·문제 해결·피드백 기록 ← 그날그날 한 줄씩!
+│  ├─ 08-progress-log.md    수행 경과·문제 해결·피드백 기록
 │  ├─ 09-submission.md      제출물 5종·FINAL CHECKLIST 점검
 │  ├─ hardware/             BOM·회로도·구성도·사진 (세부 산출물)
 │  └─ ADR/                  설계 결정 기록
 ├─ main.py                시작점 (저장소 루트에서 python main.py)
-├─ config.yaml            설정값 — 임계값·시간·핀·부저 주기 (숫자는 여기서만!)
+├─ config.yaml            설정값 — 임계값·시간·핀·부저 주기
 ├─ requirements.txt       파이썬 패키지 목록
 ├─ core/                  전체 흐름(controller) · 이벤트 전달(event_bus) · 데이터 형식(models)
 ├─ sensors/               일반 카메라 · 열화상(MLX90640) · 가스 센서 입력 (HW)
-├─ vision/                YOLO 사람·불·연기 인식 · 열화상 고온 후보 구역 (SW/AI)
-├─ decision/              판단 규칙 · 경보 단계 · 위험 구역(ROI) · 작업자 접근 (SW/AI)
-├─ actuators/             부저 · LED · 스피커 · 출구 LED (HW)
+├─ vision/                YOLO 사람·불·연기 인식 · 열화상 고온 후보 영역 (SW/AI)
+├─ decision/              판단 규칙 · 단계 판단 · 배터리 ROI · 구역 내 작업자 (SW/AI)
+├─ actuators/             부저 · LED · 스피커 · 펌프 · 환풍기 · 격리 서보 (HW)
 ├─ logging_/              DB·스냅샷 기록 (밑줄은 일부러 — 아래 6번)
 ├─ models/                학습된 모델 파일 (깃 제외)
 ├─ tests/                 자동 테스트 (pytest)
@@ -64,14 +64,16 @@
 | `dev` | 팀원 작업을 모으는 통합 브랜치 | 작업 브랜치에서 PR로만 합침 |
 | 작업 브랜치 | 한 사람이 한 가지 작업 | `dev`에서 갈라져 나와 작업 후 PR |
 
-**작업 브랜치 이름:** `종류/REQ번호-짧은설명`
+**작업 브랜치 이름:** `종류/이슈번호-짧은설명`
+
+이슈 번호는 깃허브에서 이슈를 만들면 붙는 `#번호`예요. **이슈를 먼저 만들고** 그 번호로 브랜치를 만들어요. REQ가 없는 작업(문서·설정·조사)도 이슈는 항상 있어서, 어떤 작업이든 같은 규칙으로 이름을 붙일 수 있어요. REQ 번호는 이슈 제목과 커밋 메시지에 적어요.
 
 | 종류 | 언제 | 예 |
 |---|---|---|
-| `feature/` | 새 기능 | `feature/REQ-014-dynamic-roi` |
-| `fix/` | 버그 수정 | `fix/gas-warmup-false-alarm` |
-| `docs/` | 문서만 수정 | `docs/02-state-machine` |
-| `hw/` | 배선·핀맵 등 하드웨어 기록 | `hw/pin-assignment` |
+| `feature/` | 새 기능 | `feature/12-dynamic-roi` |
+| `fix/` | 버그 수정 | `fix/15-gas-warmup-false-alarm` |
+| `docs/` | 문서만 수정 | `docs/4-apply-final-plan` |
+| `hw/` | 배선·핀맵 등 하드웨어 기록 | `hw/9-pin-assignment` |
 
 ## 3. 작업 흐름 (처음부터 끝까지)
 
@@ -81,14 +83,14 @@ git switch dev
 git pull
 
 # ② 작업 브랜치 만들기
-git switch -c feature/REQ-014-dynamic-roi
+git switch -c feature/12-dynamic-roi
 
 # ③ 작업하고 커밋 (여러 번 OK)
 git add vision/thermal_analyzer.py
 git commit -m "[AI] REQ-014 고온 영역 ROI 생성 초안"
 
 # ④ 깃허브에 올리기
-git push -u origin feature/REQ-014-dynamic-roi
+git push -u origin feature/12-dynamic-roi
 ```
 ⑤ 깃허브에서 **Pull Request** 만들기 (`dev` ← 작업 브랜치) → 팀원 1명 확인 → Merge → 작업 브랜치 삭제
 
@@ -102,7 +104,7 @@ git push -u origin feature/REQ-014-dynamic-roi
 
 | 항목 | 쓰는 법 | 예 |
 |---|---|---|
-| Title | `[REQ-번호] 할 일` | `[REQ-014] 열화상 고온 영역으로 위험 구역 ROI 생성` |
+| Title | `[REQ-번호] 할 일` | `[REQ-014] 열화상 고온 영역으로 배터리 ROI 생성` |
 | Description | 템플릿 칸 채우기 (무엇을, 완료 조건, 관련 TC) | 템플릿 참고 |
 | Assignees | 담당자 깃허브 계정 | |
 | Labels | 역할 1개 + 종류 1개 | `SW/AI`, `feature` |
@@ -141,7 +143,7 @@ REQ에 없는 작업이 필요하면 먼저 팀장이나 통합·문서 담당�
 - **올리면 안 되는 것:** `logs/`(DB·사진), 모델 파일(`*.pt`, `*.onnx`, `*.tflite`, NCNN 변환 폴더), 비밀번호·토큰. (`.gitignore`로 대부분 막아 뒀어요)
 - **이름 짓기 (지금 코드 방식):** 클래스 `AlertEvaluator`처럼 대문자로 시작 · 메서드 `findHotZones`처럼 camelCase · 변수·파일·config 키 `release_hold_sec`처럼 소문자+밑줄.
 - **기본 모듈과 같은 이름 금지:** `logging`, `csv`, `types` 같은 이름의 파일·폴더를 만들면 import가 꼬여요. 그래서 기록 폴더가 `logging_`예요.
-- **안전 로직은 끄지 않기:** 경보·대피 래칭, 센서 고장 예외 처리·관제 로그 같은 안전 기능은 테스트 중에도 끈 채로 커밋하지 않아요.
+- **안전 로직은 끄지 않기:** 작업자 인터록, 분사 시간 제한, 대피 래칭, 센서 고장 예외 처리·관제 로그 같은 안전 기능은 테스트 중에도 끈 채로 커밋하지 않아요.
 - **설정값은 `config.yaml`에서만:** 온도·시간·핀 번호를 코드에 직접 쓰지 않아요.
 - **막혔다 풀렸으면 08번에 한 줄:** 문제·원인·해결·결과를 [`docs/08-progress-log.md`](docs/08-progress-log.md)에 남겨 주세요. 평가 항목이에요.
 - **하드웨어:** 배선은 전원을 끄고. 캡톤 히터는 켜 둔 채 자리를 비우지 않기.

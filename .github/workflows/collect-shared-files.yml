@@ -71,6 +71,17 @@ jobs:
               if url not in {u for _, u in found}:
                   found.append(("", url))
 
+          # 첨부파일 링크를 뺀 나머지 글 = 메모
+          note = re.sub(r"!?\[[^\]]*\]\(" + URL + r"\)", "", body)
+          note = re.sub(r"<img[^>]*>", "", note)
+          note = re.sub(r"<!--.*?-->", "", note, flags=re.S)
+          note = re.sub(URL, "", note)
+          note = re.sub(r"\n{3,}", "\n\n", "\n".join(l.rstrip() for l in note.strip().splitlines()))[:1000]
+          changed = False
+          for e in index:  # 댓글을 수정하면 메모도 갱신
+              if e.get("source") == src and e.get("note") != note:
+                  e["note"] = note; changed = True
+
           added = []
           for name, url in found:
               if url in known:
@@ -92,7 +103,7 @@ jobs:
               if not ok and os.path.exists(path):
                   os.remove(path)
               entry = {"date": day, "time": kst.strftime("%H:%M"), "author": author,
-                       "name": name, "path": path if ok else None, "url": url, "source": src}
+                       "name": name, "path": path if ok else None, "url": url, "source": src, "note": note}
               index.append(entry); added.append(entry)
 
           json.dump(index, open(index_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
@@ -100,21 +111,23 @@ jobs:
           # 날짜별 README 생성 (최신 날짜가 위)
           lines = ["# 📁 공유 파일 모음", "", "> 자동 생성 파일입니다. 직접 수정하지 마세요.", ""]
           for d in sorted({e["date"] for e in index}, reverse=True):
-              lines += [f"## {d}", "", "| 시간 | 파일 | 올린 사람 | 출처 |", "|---|---|---|---|"]
+              lines += [f"## {d}", "", "| 시간 | 파일 | 올린 사람 | 메모 | 출처 |", "|---|---|---|---|---|"]
               for e in sorted((e for e in index if e["date"] == d), key=lambda e: e["time"], reverse=True):
                   link = f"[{e['name']}]({e['path'][len(root)+1:]})" if e["path"] else f"[{e['name']}]({e['url']}) ⚠️원본링크"
-                  lines.append(f"| {e['time']} | {link} | @{e['author']} | [보기]({e['source']}) |")
+                  memo = " ".join((e.get("note") or "").split()).replace("|", "/")[:80]
+                  lines.append(f"| {e['time']} | {link} | @{e['author']} | {memo} | [보기]({e['source']}) |")
               lines.append("")
           open(f"{root}/README.md", "w", encoding="utf-8").write("\n".join(lines))
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"count={len(added)}\n")
+              f.write(f"changed={int(bool(added) or changed)}\n")
               f.write(f"failed={sum(1 for e in added if not e['path'])}\n")
               f.write(f"day={day}\n")
           PY
 
       - name: 커밋 및 푸시
-        if: steps.collect.outputs.count != '0'
+        if: steps.collect.outputs.changed == '1'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -128,7 +141,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          MSG="✅ 파일 ${{ steps.collect.outputs.count }}개를 \`shared-files/${{ steps.collect.outputs.day }}/\`에 정리했어요. → [전체 목록](${{ github.server_url }}/${{ github.repository }}/blob/shared-files/shared-files/README.md)"
+          MSG="✅ 파일 ${{ steps.collect.outputs.count }}개를 \`shared-files/${{ steps.collect.outputs.day }}/\`에 정리했어요. → [전체 목록](https://hd-ondeviceai-proj1-team2.github.io/team2/)"
           if [ "${{ steps.collect.outputs.failed }}" != "0" ]; then
             MSG="$MSG"$'\n'"⚠️ ${{ steps.collect.outputs.failed }}개는 다운로드에 실패해 원본 링크로만 기록했어요."
           fi

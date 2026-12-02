@@ -8,7 +8,7 @@ on:
   issues:
     types: [opened, edited]
   issue_comment:
-    types: [created, edited]
+    types: [created, edited, deleted]
 
 permissions:
   contents: write      # 저장소에 파일 커밋
@@ -44,6 +44,7 @@ jobs:
           AUTHOR: ${{ github.event.comment.user.login || github.event.issue.user.login }}
           CREATED_AT: ${{ github.event.comment.created_at || github.event.issue.created_at }}
           SOURCE_URL: ${{ github.event.comment.html_url || github.event.issue.html_url }}
+          ACTION: ${{ github.event.action }}
         run: |
           python3 - <<'PY'
           import os, re, json, subprocess, urllib.parse
@@ -81,6 +82,15 @@ jobs:
           for e in index:  # 댓글을 수정하면 메모도 갱신
               if e.get("source") == src and e.get("note") != note:
                   e["note"] = note; changed = True
+
+          removed = 0
+          if os.environ.get("ACTION") == "deleted":  # 댓글 삭제 → 그 댓글의 파일도 삭제
+              for e in [e for e in index if e.get("source") == src]:
+                  if e.get("path") and os.path.exists(e["path"]):
+                      os.remove(e["path"])
+                  index.remove(e); removed += 1
+              found = []
+              changed = changed or removed > 0
 
           added = []
           for name, url in found:
@@ -121,6 +131,7 @@ jobs:
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"count={len(added)}\n")
+              f.write(f"removed={removed}\n")
               f.write(f"changed={int(bool(added) or changed)}\n")
               f.write(f"failed={sum(1 for e in added if not e['path'])}\n")
               f.write(f"day={day}\n")
@@ -132,7 +143,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add shared-files
-          git commit -m "📁 공유 파일 ${{ steps.collect.outputs.count }}개 정리 (${{ steps.collect.outputs.day }})"
+          git commit -m "📁 공유 파일 추가 ${{ steps.collect.outputs.count }}개·삭제 ${{ steps.collect.outputs.removed }}개 (${{ steps.collect.outputs.day }})"
           git pull --rebase origin shared-files || true
           git push origin shared-files
 

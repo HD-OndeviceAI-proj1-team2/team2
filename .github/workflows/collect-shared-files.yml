@@ -83,13 +83,23 @@ jobs:
               if e.get("source") == src and e.get("note") != note:
                   e["note"] = note; changed = True
 
+          # 첨부파일이 아닌 일반 링크(URL)도 카드로
+          LINK = r"https?://[^\s)\"'<>\]]+"
+          links = []
+          for name, url in re.findall(r"\[([^\]]*)\]\((" + LINK + r")\)", note):
+              links.append((name, url))
+          for url in re.findall(LINK, note):
+              if url not in {u for _, u in links}:
+                  links.append(("", url))
+          title = next((l.strip(" -*#>") for l in re.sub(LINK, "", note).splitlines() if l.strip(" -*#>")), "")
+
           removed = 0
           if os.environ.get("ACTION") == "deleted":  # 댓글 삭제 → 그 댓글의 파일도 삭제
               for e in [e for e in index if e.get("source") == src]:
                   if e.get("path") and os.path.exists(e["path"]):
                       os.remove(e["path"])
                   index.remove(e); removed += 1
-              found = []
+              found = []; links = []
               changed = changed or removed > 0
 
           added = []
@@ -116,6 +126,15 @@ jobs:
                        "name": name, "path": path if ok else None, "url": url, "source": src, "note": note}
               index.append(entry); added.append(entry)
 
+          for name, url in links:
+              if url in known:
+                  continue
+              known.add(url)
+              label = name.strip() or (title if len(links) == 1 else "") or url.split("://", 1)[1][:80]
+              entry = {"date": day, "time": kst.strftime("%H:%M"), "author": author, "name": label,
+                       "path": None, "url": url, "source": src, "note": note, "kind": "link"}
+              index.append(entry); added.append(entry)
+
           json.dump(index, open(index_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
           # 날짜별 README 생성 (최신 날짜가 위)
@@ -123,7 +142,7 @@ jobs:
           for d in sorted({e["date"] for e in index}, reverse=True):
               lines += [f"## {d}", "", "| 시간 | 파일 | 올린 사람 | 메모 | 출처 |", "|---|---|---|---|---|"]
               for e in sorted((e for e in index if e["date"] == d), key=lambda e: e["time"], reverse=True):
-                  link = f"[{e['name']}]({e['path'][len(root)+1:]})" if e["path"] else f"[{e['name']}]({e['url']}) ⚠️원본링크"
+                  link = f"[{e['name']}]({e['path'][len(root)+1:]})" if e["path"] else f"🔗 [{e['name']}]({e['url']})" if e.get("kind") == "link" else f"[{e['name']}]({e['url']}) ⚠️원본링크"
                   memo = " ".join((e.get("note") or "").split()).replace("|", "/")[:80]
                   lines.append(f"| {e['time']} | {link} | @{e['author']} | {memo} | [보기]({e['source']}) |")
               lines.append("")
@@ -133,7 +152,7 @@ jobs:
               f.write(f"count={len(added)}\n")
               f.write(f"removed={removed}\n")
               f.write(f"changed={int(bool(added) or changed)}\n")
-              f.write(f"failed={sum(1 for e in added if not e['path'])}\n")
+              f.write(f"failed={sum(1 for e in added if not e['path'] and e.get('kind') != 'link')}\n")
               f.write(f"day={day}\n")
           PY
 
@@ -152,7 +171,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          MSG="✅ 파일 ${{ steps.collect.outputs.count }}개를 \`shared-files/${{ steps.collect.outputs.day }}/\`에 정리했어요. → [전체 목록](https://hd-ondeviceai-proj1-team2.github.io/team2/)"
+          MSG="✅ 파일·링크 ${{ steps.collect.outputs.count }}개를 \`shared-files/${{ steps.collect.outputs.day }}/\`에 정리했어요. → [전체 목록](https://hd-ondeviceai-proj1-team2.github.io/team2/)"
           if [ "${{ steps.collect.outputs.failed }}" != "0" ]; then
             MSG="$MSG"$'\n'"⚠️ ${{ steps.collect.outputs.failed }}개는 다운로드에 실패해 원본 링크로만 기록했어요."
           fi

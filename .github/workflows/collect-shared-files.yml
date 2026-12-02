@@ -1,0 +1,135 @@
+# .github/workflows/collect-shared-files.yml
+# "첨부파일" 라벨이 붙은 이슈에 파일을 첨부하면
+# 파일을 shared-files/YYYY-MM-DD/ 폴더에 모으고 날짜별 목록(README.md)을 자동 갱신합니다.
+
+name: 공유 파일 자동 정리
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  contents: write      # 저장소에 파일 커밋
+  issues: write        # 완료 댓글 달기
+
+concurrency:
+  group: collect-shared-files   # 동시에 여러 개가 돌면 push 충돌 → 한 번에 하나씩
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: contains(github.event.issue.labels.*.name, '첨부파일')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 보호된 기본 브랜치(dev) 대신 전용 브랜치 'shared-files'에 저장
+      - name: 저장용 브랜치로 전환
+        run: |
+          if git ls-remote --exit-code --heads origin shared-files >/dev/null; then
+            git fetch origin shared-files
+            git checkout -B shared-files origin/shared-files
+          else
+            git checkout --orphan shared-files
+            git rm -rf --quiet . || true
+          fi
+
+      - name: 첨부파일 추출 및 다운로드
+        id: collect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BODY: ${{ github.event.comment.body || github.event.issue.body }}
+          AUTHOR: ${{ github.event.comment.user.login || github.event.issue.user.login }}
+          CREATED_AT: ${{ github.event.comment.created_at || github.event.issue.created_at }}
+          SOURCE_URL: ${{ github.event.comment.html_url || github.event.issue.html_url }}
+        run: |
+          python3 - <<'PY'
+          import os, re, json, subprocess, urllib.parse
+          from datetime import datetime, timezone, timedelta
+
+          body   = os.environ.get("BODY") or ""
+          author = os.environ["AUTHOR"]
+          src    = os.environ["SOURCE_URL"]
+          kst    = datetime.fromisoformat(os.environ["CREATED_AT"].replace("Z", "+00:00")).astimezone(timezone(timedelta(hours=9)))
+          day    = kst.strftime("%Y-%m-%d")
+
+          root = "shared-files"
+          os.makedirs(root, exist_ok=True)
+          index_path = f"{root}/index.json"
+          index = json.load(open(index_path, encoding="utf-8")) if os.path.exists(index_path) else []
+          known = {e["url"] for e in index}
+
+          URL = r"https://github\.com/(?:user-attachments/(?:files|assets)|[^/\s]+/[^/\s]+/files)/[^\s)\"'>]+"
+          found = []
+          # [이름](url) / ![이름](url) 형태 → 이름 사용
+          for name, url in re.findall(r"!?\[([^\]]*)\]\((" + URL + r")\)", body):
+              found.append((name, url))
+          # <img src="url"> 등 이름 없는 링크
+          for url in re.findall(URL, body):
+              if url not in {u for _, u in found}:
+                  found.append(("", url))
+
+          added = []
+          for name, url in found:
+              if url in known:
+                  continue
+              name = name.strip() or urllib.parse.unquote(url.rstrip("/").split("/")[-1])
+              name = re.sub(r'[\\/:*?"<>|]', "_", name)
+              if "." not in name:
+                  name += ".png"          # 이름 없는 이미지 대비
+              folder = f"{root}/{day}"
+              os.makedirs(folder, exist_ok=True)
+              path, i = f"{folder}/{name}", 1
+              while os.path.exists(path):
+                  stem, ext = os.path.splitext(name)
+                  path, i = f"{folder}/{stem}_{i}{ext}", i + 1
+
+              r = subprocess.run(["curl", "-sSfL", "-H", f"Authorization: token {os.environ['GH_TOKEN']}",
+                                  "-o", path, url])
+              ok = r.returncode == 0
+              if not ok and os.path.exists(path):
+                  os.remove(path)
+              entry = {"date": day, "time": kst.strftime("%H:%M"), "author": author,
+                       "name": name, "path": path if ok else None, "url": url, "source": src}
+              index.append(entry); added.append(entry)
+
+          json.dump(index, open(index_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+
+          # 날짜별 README 생성 (최신 날짜가 위)
+          lines = ["# 📁 공유 파일 모음", "", "> 자동 생성 파일입니다. 직접 수정하지 마세요.", ""]
+          for d in sorted({e["date"] for e in index}, reverse=True):
+              lines += [f"## {d}", "", "| 시간 | 파일 | 올린 사람 | 출처 |", "|---|---|---|---|"]
+              for e in sorted((e for e in index if e["date"] == d), key=lambda e: e["time"], reverse=True):
+                  link = f"[{e['name']}]({e['path'][len(root)+1:]})" if e["path"] else f"[{e['name']}]({e['url']}) ⚠️원본링크"
+                  lines.append(f"| {e['time']} | {link} | @{e['author']} | [보기]({e['source']}) |")
+              lines.append("")
+          open(f"{root}/README.md", "w", encoding="utf-8").write("\n".join(lines))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"count={len(added)}\n")
+              f.write(f"failed={sum(1 for e in added if not e['path'])}\n")
+              f.write(f"day={day}\n")
+          PY
+
+      - name: 커밋 및 푸시
+        if: steps.collect.outputs.count != '0'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shared-files
+          git commit -m "📁 공유 파일 ${{ steps.collect.outputs.count }}개 정리 (${{ steps.collect.outputs.day }})"
+          git pull --rebase origin shared-files || true
+          git push origin shared-files
+
+      - name: 완료 댓글
+        if: steps.collect.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          MSG="✅ 파일 ${{ steps.collect.outputs.count }}개를 \`shared-files/${{ steps.collect.outputs.day }}/\`에 정리했어요. → [전체 목록](${{ github.server_url }}/${{ github.repository }}/blob/shared-files/shared-files/README.md)"
+          if [ "${{ steps.collect.outputs.failed }}" != "0" ]; then
+            MSG="$MSG"$'\n'"⚠️ ${{ steps.collect.outputs.failed }}개는 다운로드에 실패해 원본 링크로만 기록했어요."
+          fi
+          gh issue comment ${{ github.event.issue.number }} --repo ${{ github.repository }} --body "$MSG"

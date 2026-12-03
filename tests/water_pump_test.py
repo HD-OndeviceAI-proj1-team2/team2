@@ -7,19 +7,19 @@ import os
 import sys
 from time import sleep
 
-# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 devices를 가져올 수 있게 함
+# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from devices import WaterPump, devices_config
+from actuators import WaterPump, actuators_config
 
 pump1 = WaterPump(
-    devices_config.PUMPS["pump1"],
-    active_high=devices_config.PUMP_ACTIVE_HIGH,
+    actuators_config.PUMPS["pump1"],
+    active_high=actuators_config.PUMP_ACTIVE_HIGH,
     name="pump1",
 )
 pump2 = WaterPump(
-    devices_config.PUMPS["pump2"],
-    active_high=devices_config.PUMP_ACTIVE_HIGH,
+    actuators_config.PUMPS["pump2"],
+    active_high=actuators_config.PUMP_ACTIVE_HIGH,
     name="pump2",
 )
 

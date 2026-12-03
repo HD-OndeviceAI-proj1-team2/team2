@@ -6,13 +6,13 @@ import os
 import sys
 from time import sleep
 
-# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 devices를 가져올 수 있게 함
+# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from devices import Led, devices_config
+from actuators import Led, actuators_config
 
 light = Led(
-    devices_config.RED_PIN, devices_config.GREEN_PIN
+    actuators_config.RED_PIN, actuators_config.GREEN_PIN
 )
 
 try:

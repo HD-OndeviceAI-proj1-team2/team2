@@ -6,12 +6,12 @@ import os
 import sys
 from time import sleep
 
-# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 devices를 가져올 수 있게 함
+# tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from devices import Buzzer, devices_config
+from actuators import Buzzer, actuators_config
 
-buzzer = Buzzer(devices_config.BUZZER_PIN, speeds=devices_config.BUZZER_SPEEDS)
+buzzer = Buzzer(actuators_config.BUZZER_PIN, speeds=actuators_config.BUZZER_SPEEDS)
 
 try:
     print("부저 느리게 (5초)")

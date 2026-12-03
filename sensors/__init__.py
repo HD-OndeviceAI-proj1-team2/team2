@@ -5,5 +5,4 @@
 # 참고: sensor 폴더는 '센서 라즈베리파이'에서 쓰는 코드입니다.
 #       (출력 장치를 다루는 devices 폴더와는 다른 라즈베리파이에서 실행합니다.)
 
-from sensor.gas_sensor import GasSensor
 from sensor.pcf8591 import PCF8591, value_to_voltage

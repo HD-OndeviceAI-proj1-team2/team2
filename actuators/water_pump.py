@@ -25,7 +25,7 @@
 
 from gpiozero import OutputDevice
 
-from devices.base import Device
+from actuators.base import Device
 
 
 class WaterPump(Device):

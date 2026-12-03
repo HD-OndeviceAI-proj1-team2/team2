@@ -33,10 +33,10 @@ from gpiozero import (
     Buzzer as GpioBuzzer,
 )  # 내 클래스 이름과 겹치지 않게 GpioBuzzer로 부름
 
-from devices.base import Device
+from actuators.base import Device
 
 # 기본 속도표: {속도 이름: (울리는 시간, 쉬는 시간)}  단위는 초
-# 실제 값은 devices_config.py에서 정해서 넘겨줍니다.
+# 실제 값은 actuators_config.py에서 정해서 넘겨줍니다.
 DEFAULT_SPEEDS = {
     "slow": (0.2, 0.8),
     "fast": (0.1, 0.2),

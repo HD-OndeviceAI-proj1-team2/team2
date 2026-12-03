@@ -3,6 +3,7 @@
 
 # LED 핀 (BCM 번호)
 RED_PIN = 17
+YELLOW_PIN = 27
 GREEN_PIN = 22
 
 # 부저 핀 (BCM 번호)

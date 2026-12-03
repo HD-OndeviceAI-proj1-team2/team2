@@ -6,13 +6,15 @@
 #
 # PCF8591이란
 #   - 라즈베리파이에는 아날로그 입력이 없어서, 센서의 전압을 읽으려면 이 부품이 필요함
-#   - I2C 방식으로 연결: SDA = GPIO2 (3번 핀), SCL = GPIO3 (5번 핀)
+#   - I2C 방식으로 연결: 어느 I2C 버스에 꽂느냐에 따라 핀이 다름 (버스 번호는 sensor_config.py의 I2C_BUS)
+#       버스 1 (기본):  SDA = GPIO2 (3번 핀), SCL = GPIO3 (5번 핀)
+#       버스 3 (추가):  SDA = GPIO4 (7번 핀), SCL = GPIO5 (29번 핀)   ← config.txt에 dtoverlay=i2c3,pins_4_5 필요
 #   - 아날로그 입력 4개 (IN0 ~ IN3), 값은 0 ~ 255 (8비트)
-#   - 기본 I2C 주소는 0x48 (i2cdetect -y 1 에서 48로 보임)
+#   - 기본 I2C 주소는 0x48 (i2cdetect -y 버스번호 에서 48로 보임. 예: i2cdetect -y 3)
 #   - 값 255는 '전원 전압(Vcc)'과 같은 전압을 뜻함. 3.3V로 쓰면 255 = 3.3V
 #
 # smbus 사용법
-#   bus = smbus.SMBus(1)               I2C 1번 버스 열기
+#   bus = smbus.SMBus(1)               I2C 1번 버스 열기 (3번 버스를 쓰면 smbus.SMBus(3))
 #   bus.write_byte(0x48, 0x40 | 채널)   어느 채널을 읽을지 알려 주기 (채널 0 ~ 3)
 #                                       0x40은 PCF8591 예제들이 공통으로 쓰는 '제어 바이트' 기본값
 #   bus.read_byte(0x48)                값 읽기 (0 ~ 255)
@@ -90,7 +92,7 @@ class PCF8591:
 
 from sensor.pcf8591 import PCF8591, value_to_voltage
 
-adc = PCF8591()
+adc = PCF8591(bus_number=3)   # 연결한 I2C 버스 번호 (기본값은 1)
 v = adc.read(0)               # 0~255
 print(v, value_to_voltage(v)) # 값과 전압
 adc.close()

@@ -24,7 +24,7 @@
 
 from gpiozero import OutputDevice
 
-from actuators.base import Device
+from output.base import Device
 
 
 class Fan(Device):

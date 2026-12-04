@@ -9,7 +9,7 @@ from time import sleep
 # tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from actuators import Buzzer, actuators_config
+from output import Buzzer, actuators_config
 
 buzzer = Buzzer(actuators_config.BUZZER_PIN, speeds=actuators_config.BUZZER_SPEEDS)
 

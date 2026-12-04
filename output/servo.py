@@ -31,7 +31,7 @@
 
 from gpiozero import AngularServo
 
-from actuators.base import Device
+from output.base import Device
 
 # 움직일 수 있는 각도 범위 (도)
 MIN_ANGLE = -90

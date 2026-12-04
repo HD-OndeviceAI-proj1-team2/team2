@@ -9,7 +9,7 @@ from time import sleep
 # tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from actuators import Fan, actuators_config
+from output import Fan, actuators_config
 
 fan = Fan(actuators_config.FAN_PIN)
 

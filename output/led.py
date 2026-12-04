@@ -27,7 +27,7 @@
 
 from gpiozero import LED
 
-from actuators.base import Device
+from output.base import Device
 
 # 사용할 수 있는 색상 목록. 이 세 가지 외의 값은 받지 않습니다.
 COLORS = ["red", "yellow", "green"]

@@ -2,9 +2,9 @@
 # 아래처럼 적어 두면 다른 파일에서 짧게 가져올 수 있어요.
 #   from actuators import Led, Buzzer, WaterPump, Fan, Servo
 
-from actuators.base import Device
-from actuators.buzzer import Buzzer
-from actuators.fan import Fan
-from actuators.led import Led
-from actuators.servo import Servo
-from actuators.water_pump import WaterPump
+from output.base import Device
+from output.buzzer import Buzzer
+from output.fan import Fan
+from output.led import Led
+from output.servo import Servo
+from output.water_pump import WaterPump

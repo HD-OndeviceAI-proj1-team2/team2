@@ -4,7 +4,7 @@ import time
 import numpy as np
 
 from core.models import Frame
-from sensors.base import FrameSource
+from input.base import FrameSource
 
 
 class ThermalCamera(FrameSource):

@@ -36,6 +36,10 @@ SERVO_PIN = 25
 SERVO_MIN_PULSE = 0.5 / 1000
 SERVO_MAX_PULSE = 2.5 / 1000
 
+# 분사 조준 보정 파일 (저장소 루트 기준 경로). 웹 보정 도구로 만듭니다: python -m calibration.servo_aim_web
+# 카메라 픽셀 -> 바닥 cm 행렬, 펌프(서보 회전축) 위치, 서보 중앙 방향·반전·배율·트림이 들어 있습니다.
+AIM_CALIBRATION_FILE = "calibration/servo_aim.json"
+
 # 환풍기 핀 (BCM 번호): L293D의 IN1에 연결
 FAN_PIN = 24
 

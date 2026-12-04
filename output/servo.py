@@ -32,7 +32,7 @@
 # ============================================================
 #
 # [분사 조준] 카메라 영상의 한 점(픽셀)을 향해 노즐을 돌리는 방법
-#   1) 픽셀 -> 바닥 좌표(cm): 호모그래피(homography.npy, 보정할 때 만든 3x3 행렬)로 변환
+#   1) 픽셀 -> 바닥 좌표(cm): 호모그래피(보정할 때 만든 3x3 행렬)로 변환
 #   2) 펌프(서보 회전축)에서 그 점까지의 방향(각도)과 거리(cm)를 계산
 #   3) 서보 가운데(0도)가 가리키는 방향을 빼서 서보 각도로 바꿈
 #
@@ -43,7 +43,10 @@
 #   주의: 보정할 때의 카메라 해상도와 지금 해상도(예: 640x480)가 같아야 좌표가 맞습니다.
 #
 # 사용 예
-#   aim = AimCalculator("homography.npy", pump_x=-20, pump_y=20)
+#   보정값은 웹 도구(python -m calibration.servo_aim_web)로 만들고 아래처럼 불러옵니다.
+#   from calibration.servo_aim import loadAimCalculator
+#   aim = loadAimCalculator("calibration/servo_aim.json")   # 없으면 None
+#   (직접 만들 때: AimCalculator(행렬 또는 .npy 경로, pump_x=-20, pump_y=20, ...))
 #   servo = Servo(25, aim=aim, detach_sec=0.7)
 #   result = servo.aim_at(312, 247)      # 불 좌표(픽셀, 박스 아래 가운데) 쪽으로 회전
 #   result["distance"]                   # 펌프에서 목표까지 거리(cm) -> 펌프 세기 정할 때 사용

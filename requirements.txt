@@ -4,6 +4,8 @@ pyyaml
 ultralytics
 gpiozero
 adafruit-circuitpython-mlx90640
+adafruit-blinka
+flask
 # picamera2는 Raspberry Pi OS에 기본 설치(apt)
 pytest
 pyflakes

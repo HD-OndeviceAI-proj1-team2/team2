@@ -28,7 +28,7 @@ import threading
 
 from gpiozero import Button
 
-from actuators.base import Device
+from output.base import Device
 
 
 class Switch(Device):

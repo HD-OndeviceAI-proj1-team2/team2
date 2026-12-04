@@ -14,7 +14,7 @@ from time import sleep
 # tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 actuators를 가져올 수 있게 함
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from actuators import WaterPump, actuators_config
+from output import WaterPump, actuators_config
 
 # 펌프를 켜 두는 시간(초)
 PUMP_ON_SECONDS = 1.0

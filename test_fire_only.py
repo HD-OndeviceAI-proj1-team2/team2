@@ -31,6 +31,9 @@ import time
 
 from output.output_controller import HardwareController
 
+from input.sensor_config import SWITCH_PIN
+from input.switch import Switch
+
 # ======================================================================
 # 설정
 # ======================================================================
@@ -157,6 +160,7 @@ def keyboard():
 def main():
     global _vt
     judge = FireJudge()
+    reset_switch = Switch(SWITCH_PIN, on_press=reset_ev.set)   # 눌리면 리셋 신호
     if not FAST:
         threading.Thread(target=keyboard, daemon=True).start()
     log(f"시작 (더미 데이터{', 가상 시간' if FAST else ''})")
@@ -171,6 +175,7 @@ def main():
             if reset_ev.is_set():
                 reset_ev.clear()
                 judge.reset()
+                hw.all_off()           # 추가
                 log("  ⏻ 리셋 버튼 → 정상")
 
             fires, workers = DUMMY["fires"], DUMMY["workers"]
@@ -194,6 +199,7 @@ def main():
     except KeyboardInterrupt:
         print()
     finally:
+        reset_switch.close()        # 콜백을 먼저 떼어 낸다
         hw.all_off()                        # 종료할 때 펌프 등 모든 장치 끄기
     log("종료 (모든 장치 OFF)")
 

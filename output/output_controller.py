@@ -4,35 +4,100 @@
 
   handle_command(cmd) : 판단 코드가 값이 바뀔 때 부름. 값만 저장하고 바로 끝남
   update()            : 메인 루프가 0.5초마다 부름. 저장된 값과 시간을 보고 장치를 한 단계씩 움직임
-  all_off()           : 종료할 때 모든 장치 끄기
+  all_off()           : 모든 장치 끄기 (펌프 OFF, 서보 중앙)
+  close()             : 프로그램을 끝낼 때 모든 장치를 끄고 핀 반납
+
+cmd 딕셔너리에서 쓰는 값
+  level            : 3이면 대피, 그 밖은 대피 아님
+  workers_present  : 구역에 작업자가 있으면 True. None(모름)도 '있음'으로 봄 (작업자 인터록)
+  fire_present     : 불이 보이는지
+  fire_points      : 불 좌표 목록 [[x, y], ...] (일반 카메라 픽셀, 불 박스의 아래 가운데). 첫 번째를 조준
+  fire_cleared     : 불이 사라졌는지
+
+서보 동작
+  평상시·불이 없을 때 : 중앙(HOME_ANGLE)에서 멈춤. SERVO_DETACH_SEC 뒤 신호를 끊어 떨리지 않음
+  불이 보일 때        : FIRE_CONFIRM_SEC 동안 계속 보이면 그때부터 불 쪽으로 조준 (번쩍이는 오감지 무시)
+  불이 꺼지면         : 다시 중앙으로
 
 대피 대응 순서
-  대피 진입 → LED·부저·환풍기 ON
-  불 좌표 있음 → 서보 조준 → COUNTDOWN_SEC 후 펌프 ON
-  분사 중 불이 움직이면 다시 조준
-  불 꺼짐(fire_cleared) → 펌프 OFF (LED·부저는 대피 유지)
-  정상(리셋) → 모두 OFF
+  대피 진입 → 빨간 LED 깜빡임·부저 빠르게·환풍기 ON
+  불이 FIRE_CONFIRM_SEC 이상 보임 → 서보 조준 → COUNTDOWN_SEC 후 펌프 ON (거리에 맞는 세기)
+  분사 중 불이 움직이면 다시 조준하고 세기도 거리에 맞게 바꿈
+  불 꺼짐 → 펌프 OFF, 서보 중앙 (LED·부저·환풍기는 대피 유지)
+  최대 분사 시간(PUMP_MAX_SEC) → 펌프가 저절로 꺼짐. 불이 남아 있으면 다시 확인·카운트다운 후 분사
+  분사 SPRAY_MAX_COUNT회 → 더 분사하지 않고 서보 중앙 (리셋 전까지)
+  정상(리셋) → 모두 OFF, 서보 중앙
 
-'# ← 실제 함수로' 표시된 줄은 각 장치 파일의 실제 함수 이름으로 바꿔야 한다.
+안전장치 (AGENTS.md 4-4, REQ-035·038)
+  - 작업자 인터록: 작업자가 있으면(또는 모르면) 조준·분사를 시작하지 않고, 분사 중이면 바로 멈춤
+  - 한 번 분사는 PUMP_MAX_SEC 이내 (WaterPump가 시간이 되면 저절로 끔), 대피 한 번에 SPRAY_MAX_COUNT회까지
+  - 서보 범위 밖이거나 조준 계산을 할 수 없으면(homography.npy 없음 등) 분사하지 않음
+  - 끌 때는 다른 장치에서 오류가 나도 펌프부터 반드시 끔
 """
 
+import os
 import time
 
-from . import buzzer, fan, led, servo, water_pump
+from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
+from output.servo import AimCalculator
 
-COUNTDOWN_SEC = 5
-PUMP_MAX_SEC = 60            # 안전장치: 이 시간이 넘으면 불이 있어도 펌프 정지
-RGB_WIDTH = 640              # 불 좌표 x 범위 (RGB 카메라 가로 해상도)
-PAN_RANGE = (-60.0, 60.0)    # 화면 왼쪽 끝 / 오른쪽 끝일 때 서보 각도
+COUNTDOWN_SEC = 5            # 조준한 뒤 분사까지 기다리는 시간 (초)
+FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
+PUMP_MAX_SEC = 8.0           # 안전장치: 한 번 분사의 최대 시간 (초). 지나면 불이 있어도 펌프가 저절로 꺼짐
+SPRAY_MAX_COUNT = 3          # 안전장치: 대피 한 번(리셋 전까지)에 분사할 수 있는 최대 횟수 (가정값, 결정 필요)
+HOME_ANGLE = 0               # 평상시 서보 각도 (도)
+
+# ---- 조준·펌프 보정값 (직접 잰 값으로 바꾸세요. tests/servo_test.py, tests/water_pump_test.py와 같은 값이어야 함) ----
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOMOGRAPHY_FILE = os.path.join(PROJECT_DIR, "homography.npy")  # 카메라 픽셀 -> 바닥 cm (보정 때 만든 파일)
+PUMP_X = -20.0               # 펌프(서보 회전축)의 바닥 좌표 x (cm)
+PUMP_Y = 20.0                # 펌프(서보 회전축)의 바닥 좌표 y (cm)
+CENTER_HEADING = 0.0         # 서보가 0도일 때 노즐이 가리키는 방향 (도)
+REVERSE = False              # 서보가 반대로 돌면 True
+TRIM = 0.0                   # 항상 같은 쪽으로 빗나가면 조정 (도)
+GAIN = 1.0                   # 양옆으로 갈수록 덜/더 돌면 조정
+SERVO_DETACH_SEC = 0.7       # 서보가 멈추고 이 시간(초)이 지나면 신호를 끊어 떨림 방지
+PUMP_PWM_HZ = 500            # 펌프 PWM 주파수 (Hz). None이면 세기 조절 없이 켜기/끄기만
+SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] - 직접 재서 채움
 
 
 class HardwareController:
-    def __init__(self):
+    def __init__(self, pin_factory=None):
+        # pin_factory는 노트북에서 가짜 핀으로 시험할 때만 넘김. 평소에는 None
+        cfg = actuators_config
+
+        # 조준 계산기: homography.npy가 없으면 조준할 수 없으므로 분사도 하지 않음
+        aim = None
+        if os.path.exists(HOMOGRAPHY_FILE):
+            aim = AimCalculator(
+                HOMOGRAPHY_FILE, PUMP_X, PUMP_Y,
+                center_heading=CENTER_HEADING, reverse=REVERSE, trim=TRIM, gain=GAIN,
+            )
+        else:
+            print(f"    [하드웨어] {HOMOGRAPHY_FILE} 이 없어 조준·분사를 하지 않습니다. (LED·부저·환풍기는 동작)")
+
+        self.led = Led(red_pin=cfg.RED_PIN, green_pin=cfg.GREEN_PIN, yellow_pin=cfg.YELLOW_PIN,
+                       pin_factory=pin_factory)
+        self.buzzer = Buzzer(cfg.BUZZER_PIN, speeds=cfg.BUZZER_SPEEDS, pin_factory=pin_factory)
+        self.fan = Fan(cfg.FAN_PIN, pin_factory=pin_factory)
+        self.servo = Servo(
+            cfg.SERVO_PIN, min_pulse=cfg.SERVO_MIN_PULSE, max_pulse=cfg.SERVO_MAX_PULSE,
+            pin_factory=pin_factory, aim=aim, detach_sec=SERVO_DETACH_SEC,
+        )
+        self.pump = WaterPump(
+            cfg.PUMPS["pump1"], active_high=cfg.PUMP_ACTIVE_HIGH, pin_factory=pin_factory, name="pump1",
+            pwm_frequency=PUMP_PWM_HZ, spray_table=SPRAY_TABLE, max_on_sec=PUMP_MAX_SEC,
+        )
+
         self.cmd = {"level": 0}
-        self.state = "대기"          # 대기 → 경보중 → 카운트다운 → 분사중 → 분사종료
-        self.t0 = 0.0
-        self.last_count = None
-        self.last_angle = None
+        self.state = "대기"          # 대기 → 경보중 → 카운트다운 → 분사중 → (경보중 / 분사한도)
+        self.t0 = 0.0                # 카운트다운 시작 시각
+        self.last_count = None       # 마지막으로 출력한 카운트다운 숫자
+        self.fire_since = None       # 불이 계속 보이기 시작한 시각 (조준 시작 확인용)
+        self.spray_count = 0         # 이번 대피에서 분사한 횟수
+        self.last_note = None        # 마지막으로 출력한 안내 (같은 안내를 0.5초마다 반복 출력하지 않으려고)
+
+        self._home()                 # 서보는 중앙에서 시작
 
     # ------------------------------------------------------------------
     def handle_command(self, cmd: dict):
@@ -47,65 +112,151 @@ class HardwareController:
         if c.get("level") != 3:
             if self.state != "대기":
                 self.all_off()
-                self._go("대기", "대피 해제 → 모든 장치 OFF")
+                self._go("대기", "대피 해제 → 모든 장치 OFF, 서보 중앙")
             return
 
         # ---- 대피 진입 ----
         if self.state == "대기":
-            led.on()                                 # ← 실제 함수로 (빨간색 깜빡임)
-            buzzer.on()                              # ← 실제 함수로
-            fan.on()                                 # ← 실제 함수로
+            self.led.blink("red")
+            self.buzzer.beep("fast")
+            self.fan.on()
+            self.spray_count = 0
+            self.fire_since = None
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
 
-        fire = bool(c.get("fire_present")) and bool(c.get("fire_points"))
+        # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
+        if c.get("workers_present") is not False:
+            self.fire_since = None
+            if self.state in ("카운트다운", "분사중"):
+                self.pump.off()
+                self._go("경보중", "작업자 있음 → 분사 중지 (작업자 인터록)")
+            self._home()
+            self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
+            return
 
-        # ---- 불 좌표 조준 → 카운트다운 시작 ----
-        if self.state in ("경보중", "분사종료") and fire:
-            self.aim(c["fire_points"][0])
-            self.t0, self.last_count = now, None
-            self._go("카운트다운", f"불 {c['fire_points'][0]} 조준, {COUNTDOWN_SEC}초 후 분사")
+        fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
+        point = c["fire_points"][0] if fire else None
 
-        # ---- 카운트다운 ----
-        elif self.state == "카운트다운":
-            if not fire:
-                self._go("경보중", "카운트다운 중 불 사라짐 → 분사 취소")
+        # ---- 불 없음 → 펌프 OFF, 서보 중앙 ----
+        if not fire:
+            self.fire_since = None
+            if self.state == "분사중":
+                self.pump.off()
+                self._go("경보중", "불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
+            elif self.state == "카운트다운":
+                self._go("경보중", "카운트다운 중 불 사라짐 → 분사 취소, 서보 중앙")
+            self._home()
+            return
+
+        # ---- 분사 횟수를 다 쓰면 더 분사하지 않음 ----
+        if self.state == "분사한도":
+            return
+
+        # ---- 불이 FIRE_CONFIRM_SEC 이상 계속 보이면 조준 → 카운트다운 시작 ----
+        if self.state == "경보중":
+            if self.fire_since is None:
+                self.fire_since = now
+            if now - self.fire_since < FIRE_CONFIRM_SEC:
                 return
-            self.aim(c["fire_points"][0])
+            result = self._aim(point)
+            if result is None:
+                return
+            self.t0, self.last_count = now, None
+            self._go("카운트다운", f"불 {point} 조준 (거리 {result['distance']:.0f} cm), {COUNTDOWN_SEC}초 후 분사")
+
+        # ---- 카운트다운 (불이 움직이면 계속 조준) ----
+        elif self.state == "카운트다운":
+            result = self._aim(point)
+            if result is None:
+                self._go("경보중", "조준할 수 없음 → 카운트다운 취소")
+                return
             left = COUNTDOWN_SEC - int(now - self.t0)
             if left > 0 and left != self.last_count:
                 print(f"    [카운트다운] {left}")
                 self.last_count = left
             if now - self.t0 >= COUNTDOWN_SEC:
-                water_pump.on()                      # ← 실제 함수로
-                self.t0 = now
-                self._go("분사중", "워터펌프 ON")
+                power = self.pump.power_for(result["distance"])
+                if self.pump.on(power):
+                    self.spray_count += 1
+                    self._go("분사중", f"워터펌프 ON {self.pump.power * 100:.0f}% "
+                                      f"(거리 {result['distance']:.0f} cm, {self.spray_count}/{SPRAY_MAX_COUNT}회)")
 
         # ---- 분사 중 ----
         elif self.state == "분사중":
-            if c.get("fire_cleared") or not fire:
-                water_pump.off()                     # ← 실제 함수로
-                self._go("분사종료", "불 꺼짐 → 워터펌프 OFF (대피 유지)")
-            elif now - self.t0 >= PUMP_MAX_SEC:
-                water_pump.off()                     # ← 실제 함수로
-                self._go("분사종료", f"안전장치: {PUMP_MAX_SEC}초 초과 → 펌프 강제 OFF")
-            else:
-                self.aim(c["fire_points"][0])        # 불이 움직이면 다시 조준
+            if not self.pump.is_on:
+                # WaterPump가 PUMP_MAX_SEC가 지나 저절로 끔. off()를 불러야 다음 분사 때 다시 켤 수 있음
+                self.pump.off()
+                self._after_spray(f"안전장치: {PUMP_MAX_SEC}초 초과 → 펌프 강제 OFF")
+                return
+            result = self._aim(point)
+            if result is None:
+                self.pump.off()
+                self._after_spray("조준할 수 없음 → 워터펌프 OFF")
+                return
+            self.pump.on(self.pump.power_for(result["distance"]))   # 불이 움직이면 거리에 맞게 세기만 바꿈
 
     # ------------------------------------------------------------------
-    def aim(self, point):
-        """불 좌표 x → 서보 각도."""
-        x = max(0.0, min(float(RGB_WIDTH), float(point[0])))
-        angle = round(PAN_RANGE[0] + (PAN_RANGE[1] - PAN_RANGE[0]) * x / RGB_WIDTH, 1)
-        if angle != self.last_angle:                 # 같은 각도면 다시 안 보냄 (서보 떨림 방지)
-            servo.set_angle(angle)                   # ← 실제 함수로
-            self.last_angle = angle
-
     def all_off(self):
-        water_pump.off()                             # ← 실제 함수로
-        led.off()                                    # ← 실제 함수로
-        buzzer.off()                                 # ← 실제 함수로
-        fan.off()                                    # ← 실제 함수로
+        """모든 장치를 끄고 서보는 중앙으로. 한 장치에서 오류가 나도 나머지는 계속 끔 (펌프가 가장 먼저)."""
+        for name, action in (
+            ("워터펌프", self.pump.off),
+            ("서보", self._home),
+            ("LED", self.led.off),
+            ("부저", self.buzzer.off),
+            ("환풍기", self.fan.off),
+        ):
+            try:
+                action()
+            except Exception as e:
+                print(f"    [하드웨어] {name} 끄기 실패: {e}")
+        self.fire_since = None
+
+    def close(self):
+        """프로그램을 끝낼 때 부름. 모든 장치를 끄고 핀을 반납합니다. (펌프가 가장 먼저)"""
+        for name, device in (("워터펌프", self.pump), ("서보", self.servo), ("LED", self.led),
+                             ("부저", self.buzzer), ("환풍기", self.fan)):
+            try:
+                device.close()
+            except Exception as e:
+                print(f"    [하드웨어] {name} 반납 실패: {e}")
+
+    # ------------------------------------------------------------------
+    def _aim(self, point):
+        """불 좌표(픽셀)로 서보를 돌림. 분사해도 되는 조준이면 계산 결과, 아니면 None"""
+        if self.servo.aim is None:
+            self._note("homography.npy가 없어 조준할 수 없습니다.")
+            return None
+        result = self.servo.aim_at(point[0], point[1])
+        if result is None:
+            self._note(f"불 {point}를 바닥 좌표로 바꿀 수 없습니다.")
+            return None
+        if result["out_of_range"]:
+            # 서보는 끝 각도까지 돌아 있지만, 엉뚱한 곳에 뿌리게 되므로 분사하지 않음
+            self._note(f"불 {point}가 서보 범위 밖 (필요 {result['command']:+.0f}°) → 분사 안 함")
+            return None
+        return result
+
+    def _home(self):
+        """서보를 중앙으로. 이미 중앙이면 다시 보내지 않음 (매번 보내면 신호가 안 끊겨 떨림)"""
+        if self.servo.angle != HOME_ANGLE:
+            self.servo.move(HOME_ANGLE)
+
+    def _after_spray(self, msg):
+        """분사가 끝난 뒤: 횟수가 남았으면 경보중(불이 남아 있으면 다시 확인·카운트다운), 다 썼으면 분사한도"""
+        self.fire_since = None
+        if self.spray_count >= SPRAY_MAX_COUNT:
+            self._home()
+            self._go("분사한도", f"{msg}, 분사 {SPRAY_MAX_COUNT}회를 다 써서 더 분사하지 않음 (서보 중앙)")
+        else:
+            self._go("경보중", msg)
 
     def _go(self, state, msg):
         self.state = state
+        self.last_note = None
         print(f"    [하드웨어] {state}: {msg}")
+
+    def _note(self, msg):
+        """상태는 그대로인 안내. 내용이 바뀔 때만 출력"""
+        if msg != self.last_note:
+            print(f"    [하드웨어] {self.state}: {msg}")
+            self.last_note = msg

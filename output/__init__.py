@@ -2,6 +2,7 @@
 # 아래처럼 적어 두면 다른 파일에서 짧게 가져올 수 있어요.
 #   from actuators import Led, Buzzer, WaterPump, Fan, Servo
 
+from . import actuators_config
 from output.base import Device
 from output.buzzer import Buzzer
 from output.fan import Fan

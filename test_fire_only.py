@@ -38,7 +38,7 @@ TICK_SEC = 0.5
 T_FIRE = 60.0            # 불 위치 온도가 이보다 높아야 진짜 불
 FIRE_GONE_SEC = 1.0      # 이 시간 이상 불이 안 보이면 '불 없어짐'
 RUN_SEC = None           # 이 시간(초)이 지나면 자동 종료. None이면 q / Ctrl+C로 종료
-from input.sensor_config import SWITCH_PIN as RESET_BUTTON_PIN   # 리셋 버튼 GPIO16. None으로 바꾸면 키보드 r만 사용
+RESET_BUTTON_PIN = 5     # 리셋 버튼 (BCM 번호). None이면 버튼 없이 키보드 r만 사용
 
 STAGE_NAMES = {0: "NORMAL", 1: "CHECK", 2: "WARNING", 3: "DANGER"}
 

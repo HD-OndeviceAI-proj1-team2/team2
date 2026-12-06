@@ -129,7 +129,7 @@ class HardwareController:
             self.fire_since = None
             if self.state in ("카운트다운", "분사중"):
                 self.pump.off()
-                self._go("경보중", "작업자 있음 → 분사 중지 (작업자 인터록)")
+                self._after_spray("경보중", "작업자 있음 → 분사 중지 (작업자 인터록)")
             self._home()
             self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
             return
@@ -142,7 +142,7 @@ class HardwareController:
             self.fire_since = None
             if self.state == "분사중":
                 self.pump.off()
-                self._go("경보중", "불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
+                self._after_spray("경보중", "불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
             elif self.state == "카운트다운":
                 self._go("경보중", "카운트다운 중 불 사라짐 → 분사 취소, 서보 중앙")
             self._home()
@@ -150,6 +150,13 @@ class HardwareController:
 
         # ---- 분사 횟수를 다 쓰면 더 분사하지 않음 ----
         if self.state == "분사한도":
+            return
+
+        # 추가: 분사 중단 후 경보중으로 돌아온 경우에도 횟수 확인
+        if self.state == "경보중" and self.spray_count >= SPRAY_MAX_COUNT:
+            self.fire_since = None
+            self._home()
+            self._go("분사한도", "최대 분사 횟수 도달 → 추가 분사 금지")
             return
 
         # ---- 불이 FIRE_CONFIRM_SEC 이상 계속 보이면 조준 → 카운트다운 시작 ----

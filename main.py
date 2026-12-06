@@ -170,11 +170,13 @@ def main() -> None:
             link.apply(decision.hardware)   # 판단 결과가 바뀌었으면 하드웨어로 전달
             response_ms = (time.perf_counter() - t0) * 1000   # 판단 + 하드웨어 전달 시간
 
+            hw.update()                     # 하드웨어 한 단계 진행 (카운트다운, 분사 등)
+
             if int(decision.level) != prev_level:               # 전체 단계가 바뀌면 DB에 기록
                 save_level_change(prev_level, decision, frame, reset, response_ms)
                 prev_level = int(decision.level)
-            hw.update()                     # 하드웨어 한 단계 진행 (카운트다운, 분사 등)
-            # board.publish(decision, gas)    # 관제실
+
+            board.publish(decision, gas)    # 관제실 로그 출력
 
             next_tick += TICK_SEC
             time.sleep(max(0.0, next_tick - time.monotonic()))

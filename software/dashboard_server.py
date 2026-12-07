@@ -27,6 +27,8 @@ class DashboardFeed:
     def __init__(self, board: ControlRoomBoard, cfg: dict):
         self.board = board
         self.interval = cfg["web"]["report_sec"]
+        self.stream_scale = cfg["web"].get("stream_scale", 1.0)    # 보내는 영상 크기 배율
+        self.jpeg_quality = cfg["web"].get("jpeg_quality", 75)     # JPEG 화질 (0~100)
         self.max_age = cfg["decision"]["fault_sec"]
         self.rgb_size = [cfg["rgb"]["width"], cfg["rgb"]["height"]]
         self._lock = threading.Lock()

@@ -48,6 +48,15 @@ class DashboardFeed:
             self._frame_id += 1
             self._frames.append((self._frame_id, captured_at, bytes(jpeg), boxes))
 
+    def publishLog(self, message: str):
+        """main에서 실시간 로그 수신."""
+        with self._lock:
+            self._history.append({
+                "time": time.time(),
+                "type": "실시간",
+                "message": message
+            })
+
     def readFrame(self, path):
         with self._lock:
             for ident, stamp, jpeg, _ in reversed(self._frames):
@@ -65,7 +74,8 @@ class DashboardFeed:
     def _capture(self, frame, faults, hw, conv, engine_cfg, decision, now, speaker):
         status = self.board.status().copy()
         thermal_ok = faults["thermal"] is None
-        sensors = {**faults, "gas": None if status["gas"] is not None else "ADC 읽기 실패"}
+        # sensors = {**faults, "gas": None if status["gas"] is not None else "ADC 읽기 실패"}
+        sensors = dict(faults)  # 예열중인데 읽기 실패라고 읽는 걸 방지..
         temperatures = {}
         for battery in frame.batteries:
             value = conv.zoneMaxTemp(frame.temps, battery.battery_id) if thermal_ok else None

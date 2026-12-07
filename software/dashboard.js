@@ -5,7 +5,7 @@ const levels = {NORMAL:"정상", CHECK:"주의", WARN:"경고", DANGER:"대피"}
 const colors = {NORMAL:"var(--green)", CHECK:"var(--yellow)", WARN:"var(--yellow)", DANGER:"var(--red)"};
 const sensors = {vision:"RGB 카메라", thermal:"열화상 카메라", gas:"가스 센서"};
 const causeNames = {temp:"고온", gas:"가스", fire:"화재", timeout:"시간 초과"};
-const eventNames = {reset:"리셋", check:"주의", popup:"알림", fire_cleared:"화재", sensor:"센서", level:"단계", device:"장치", fire:"화재", emergency:"긴급", danger:"대피", warn:"경고"};
+const eventNames = {reset:"리셋", check:"주의", popup:"알림", fire_cleared:"화재", sensor:"센서", level:"단계", cause:"원인", warmup:"센서", device:"장치", fire:"화재", emergency:"긴급", danger:"대피", warn:"경고"};
 const kst = new Intl.DateTimeFormat("ko-KR", {
   hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZone:"Asia/Seoul"
 });
@@ -107,11 +107,16 @@ function metric(id, value, unit, level) {
   node.parentElement.style.setProperty("--accent",colors[visibleLevel] ?? "var(--gray)");
 }
 function renderState(s) {
-  const measured = Object.values(s.temperatures ?? {}).filter(finite);
-  metric("temp", measured.length ? Math.max(...measured).toFixed(1) : null, "℃", s.temp_level);
+  metric("temp", finite(s.max_temp) ? s.max_temp.toFixed(1) : null, "℃", s.temp_level);
   metric("gas", finite(s.gas) ? String(s.gas) : null, "ADC", s.gas_level);
-  el("tempLimits").textContent = s.thresholds ? "영역 최고 · 경고 "+s.thresholds[0]+"℃ · 대피 "+s.thresholds[1]+"℃" : "배터리 영역 기준";
+  el("tempLimits").textContent = s.thresholds ? "전체 최고 · 경고 "+s.thresholds[0]+"℃ · 대피 "+s.thresholds[1]+"℃" : "전체 열화상 기준";
   el("gasLimit").textContent = s.thresholds ? "대피 기준 "+s.thresholds[2]+" ADC" : "대피 기준 미수신";
+  if (s.gas_warming && !s.sensors?.gas) {
+    el("gas").textContent = "예열 중";
+    el("gasLevel").textContent = "예열";
+    el("gasLimit").textContent = finite(s.gas_remaining) ? "남은 시간 "+s.gas_remaining+"초" : "예열 중";
+    el("gas").parentElement.style.setProperty("--accent", "var(--yellow)");
+  }
   const level = s.level;
   el("level").textContent = levels[level] ?? missing;
   el("stage").dataset.level = level ?? "";
@@ -119,7 +124,7 @@ function renderState(s) {
   const active = {NORMAL:0,CHECK:1,WARN:1,DANGER:2}[level];
   document.querySelectorAll(".lamps i").forEach((lamp,i)=>lamp.classList.toggle("on",i===active));
   // 원인과 색상을 판단 결과에서 읽는다. 온도·가스 수치로 원인을 재판정하지 않는다.
-  const causes = Object.keys(causeNames).filter(key=>s.causes?.includes(key));
+  const causes = Object.keys(causeNames).filter(key=>(s.display_causes ?? s.causes)?.includes(key));
   const showCauses = (level === "WARN" || level === "DANGER") && causes.length > 0;
   el("causeLine").hidden = !showCauses;
   el("causes").replaceChildren(...(showCauses ? causes : []).map(key=>{
@@ -149,9 +154,11 @@ function renderDevices(s) {
     const span = document.createElement("span");
     const known = Object.hasOwn(s.sensors ?? {},id);
     const reason = s.sensors?.[id];
-    const status = !known || reason === "데이터 없음" ? missing : reason ?? "수신";
+    const warming = id === "gas" && s.gas_warming && !reason;
+    const status = warming ? (finite(s.gas_remaining) ? "예열 중("+s.gas_remaining+"초)" : "예열 중") :
+      !known || reason === "데이터 없음" ? missing : reason ?? "수신";
     span.textContent = name+" · "+status;
-    span.style.setProperty("--dot",status === missing ? "#94a3b8" : reason ? colors.DANGER : colors.NORMAL);
+    span.style.setProperty("--dot",warming ? colors.WARN : status === missing ? "#94a3b8" : reason ? colors.DANGER : colors.NORMAL);
     return span;
   }));
 }
@@ -159,6 +166,7 @@ const eventColors = {
   popup:"var(--red)", fire_cleared:"var(--red)", fire:"var(--red)", emergency:"var(--red)",
   danger:"var(--red)", "대피":"var(--red)", "화재":"var(--red)", "긴급":"var(--red)",
   check:"var(--yellow)", warn:"var(--yellow)", "경고":"var(--yellow)", "주의":"var(--yellow)",
+  warmup:"var(--green)", reset:"var(--blue)", cause:"var(--red)",
   device:"var(--blue)", "장치":"var(--blue)"
 };
 let previousEvents = "";
@@ -176,24 +184,39 @@ function renderEvents(events, received) {
   }
   for (const event of events) {
     const row = body.insertRow();
-    const color = event.type === "level" ? colors[event.level] : eventColors[event.type];
+    const color = event.type === "level" || event.type === "cause" ? colors[event.level] :
+      event.type === "sensor" ? (event.message === "수신 복구" ? colors.NORMAL : colors.DANGER) : eventColors[event.type];
     if (color) row.style.setProperty("--event-color",color);
     const time = row.insertCell();
     time.textContent = kst.format(event.time*1000);
     time.title = dateKst.format(event.time*1000);
-    row.insertCell().textContent = eventNames[event.type] ?? event.type;
-    if (event.type === "level") {
-      const measurements = Object.entries(event.temperatures).map(([id,t])=>batteryName(id)+" "+tempText(t));
-      const causes = event.causes.map(c=>causeNames[c] ?? c).join(" · ");
-      row.insertCell().textContent = [levels[event.previous]+" → "+levels[event.level], causes,
-        ...measurements, "가스 "+(event.gas == null ? missing : event.gas+" ADC"),
-        "작업자 "+(event.workers == null ? missing : event.workers+"명")].filter(Boolean).join(" · ");
+    row.insertCell().textContent = event.type === "level" ? (levels[event.level] ?? "단계") : (eventNames[event.type] ?? event.type);
+    const cell = row.insertCell();
+    if (event.type === "level" || event.type === "cause") {
+      const causes = event.causes ?? [];
+      const descriptions = {temp:"이상 고온", gas:"가스 기준 초과", fire:"화재 감지", timeout:"경고 시간 초과"};
+      const details = causes.map(c=>descriptions[c] ?? c);
+      if (causes.some(c=>c !== "gas") && finite(event.max_temp)) details.push("전체 최고 "+tempText(event.max_temp));
+      if (causes.includes("gas") && finite(event.gas)) details.push(event.gas+" ADC");
+      const change = event.type === "cause" ? "추가 원인" :
+        event.previous ? levels[event.previous]+" → "+levels[event.level] : levels[event.level]+" 감지";
+      cell.textContent = [change, ...details].join(" · ");
       continue;
     }
-    const info = [sensors[event.sensor],event.message ?? event.reason, event.roi_id,
-      event.batteries?.map(batteryName).join(", "), finite(event.temp) ? tempText(event.temp) : ""];
-    row.insertCell().textContent = info.filter(Boolean).join(" · ") ||
-      ({reset:"리셋 버튼 입력",fire_cleared:"불 감지 해제"}[event.type] ?? event.type);
+    if (event.type === "reset") {
+      cell.textContent = "리셋 버튼 입력" + (event.result_level ? " · 처리 후 "+levels[event.result_level] : "");
+    } else if (event.type === "popup") {
+      cell.textContent = "온도 위험 · 현장 확인 필요";
+    } else if (event.type === "fire_cleared") {
+      cell.textContent = "불꽃 감지 해제";
+    } else if (event.type === "check") {
+      cell.textContent = ["관리자 확인 필요", event.roi_id,
+        finite(event.temp) ? tempText(event.temp) : ""].filter(Boolean).join(" · ");
+    } else {
+      cell.textContent = [sensors[event.sensor], event.message ?? event.reason,
+        event.roi_id, event.batteries?.map(batteryName).join(", "),
+        finite(event.temp) ? tempText(event.temp) : ""].filter(Boolean).join(" · ") || event.type;
+    }
   }
 }
 let interval = 500;

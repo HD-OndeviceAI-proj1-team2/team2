@@ -628,10 +628,6 @@ def main() -> None:
             # 터미널 출력
             print(log_message)
 
-            # 웹으로 로그 전달
-            if web is not None:
-                feed.publishLog(log_message)
-
             # ----------------------------------------------------------
             # 19. DB 저장 (전체 단계 변경 시에만)
             # ----------------------------------------------------------
@@ -655,7 +651,8 @@ def main() -> None:
             )
 
             if web is not None:
-                feed.capture(frame, faults, hw, conv, engine.cfg, decision, now)
+                feed.capture(frame, faults, hw, conv, engine.cfg, decision, now,
+                             gas_warmed_up=gas_warmed_up, gas_remaining=gas_remaining)
 
             # ----------------------------------------------------------
             # 21. 다음 판단 주기까지 대기

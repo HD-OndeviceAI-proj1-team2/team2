@@ -2,7 +2,7 @@
 # 실행: python3 tests/servo_test.py   (프로젝트 폴더에서)
 # 동작
 #   1부 (각도): 가운데(0) -> -45 -> -90 -> 가운데(0) -> 45 -> 90 -> 가운데(0) 순서로 0.8초씩 움직입니다.
-#   2부 (조준): 프로젝트 폴더에 homography.npy가 있으면, 카메라 화면의 몇 점(픽셀)을 차례로 조준합니다.
+#   2부 (조준): 조준 보정 파일(calibration/servo_aim.json, 웹 도구로 만듦)이 있으면, 카메라 화면의 몇 점(픽셀)을 차례로 조준합니다.
 #              노즐이 그 점의 실제 바닥 위치를 가리키는지 눈으로 확인하세요. (펌프는 켜지 않음)
 #   3부 (떨림 방지): 움직임을 멈추고 DETACH_SEC가 지나면 신호가 끊기는지(attached False) 확인합니다.
 # 중간에 멈추려면 Ctrl+C를 누르세요.
@@ -16,32 +16,22 @@ from time import sleep
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_DIR)
 
+from calibration.servo_aim import loadAimCalculator
 from output import actuators_config
-from output.servo import AimCalculator, Servo
+from output.servo import Servo
 
 # 각 각도에서 머무는 시간(초)
 STEP_SECONDS = 0.8
 
-# ---- 조준 보정값 (직접 잰 값으로 바꾸세요. 확정되면 actuators_config.py로 옮겨 함께 씁니다) ----
-HOMOGRAPHY_FILE = os.path.join(PROJECT_DIR, "homography.npy")  # 카메라 픽셀 -> 바닥 cm (보정 때 만든 파일)
-PUMP_X = -20.0            # 펌프(서보 회전축)의 바닥 좌표 x (cm)
-PUMP_Y = 20.0             # 펌프(서보 회전축)의 바닥 좌표 y (cm)
-CENTER_HEADING = 0.0      # 서보가 0도일 때 노즐이 가리키는 방향 (도)
-REVERSE = False           # 서보가 반대로 돌면 True
-TRIM = 0.0                # 항상 같은 쪽으로 빗나가면 조정 (도)
-GAIN = 1.0                # 양옆으로 갈수록 덜/더 돌면 조정
+# ---- 조준 보정값: 웹 보정 도구(python -m calibration.servo_aim_web)가 만든 파일 (output_controller.py와 같은 파일) ----
+AIM_FILE = os.path.join(PROJECT_DIR, actuators_config.AIM_CALIBRATION_FILE)
 DETACH_SEC = 0.7          # 움직인 뒤 이 시간(초) 동안 명령이 없으면 신호를 끊어 떨림 방지
 
 # 조준해 볼 카메라 화면의 점 (픽셀, 640x480 기준): 가운데, 왼쪽, 오른쪽, 아래 가운데
 AIM_POINTS = [(320, 240), (160, 240), (480, 240), (320, 400)]
 
-# 호모그래피 파일이 있을 때만 조준 계산기를 만듦 (없으면 1부, 3부만 확인)
-aim = None
-if os.path.exists(HOMOGRAPHY_FILE):
-    aim = AimCalculator(
-        HOMOGRAPHY_FILE, PUMP_X, PUMP_Y,
-        center_heading=CENTER_HEADING, reverse=REVERSE, trim=TRIM, gain=GAIN,
-    )
+# 보정 파일이 있을 때만 조준 계산기를 만듦 (없으면 None → 1부, 3부만 확인)
+aim = loadAimCalculator(AIM_FILE)
 
 servo = Servo(
     actuators_config.SERVO_PIN,
@@ -61,7 +51,7 @@ try:
 
     print("[2부] 조준 확인")
     if aim is None:
-        print("   homography.npy가 없어서 건너뜁니다: " + HOMOGRAPHY_FILE)
+        print("   조준 보정 파일을 쓸 수 없어서 건너뜁니다: " + AIM_FILE)
     else:
         for step, (px, py) in enumerate(AIM_POINTS, start=1):
             result = servo.aim_at(px, py)

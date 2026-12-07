@@ -98,14 +98,13 @@ vision:
 # 두 카메라 좌표 맞추기 — 불 박스(일반 카메라) ↔ 200℃ ROI(열화상) 겹침 판단에 사용
 # ---------------------------------------------------------------------
 calibration:
-  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 값. 두 카메라를 고정한 뒤 실측해서 채움.
-  # 가장 단순한 방법(확대 + 이동): rgb_x = x * scale_x + offset_x
-  # 확인 필요: 히터 하나를 여러 위치에 두고 두 화면의 좌표를 짝지어 계산
-  scale_x: 20.0              # 640 / 32 (시야각이 같다고 가정한 초기값)
-  scale_y: 20.0              # 480 / 24
-  offset_x: 0
-  offset_y: 0
-  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차 흡수용)
+  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 3x3 행렬(호모그래피)을 웹 보정 도구로 만들어 file에 저장.
+  #   보정 도구: python -m calibration.thermal_rgb_web   (저장소 루트에서, main.py는 끈 상태로)
+  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.load(file, rgb_size)
+  # 두 카메라 위치·각도나 rgb.width/height가 바뀌면 다시 보정
+  file: calibration/thermal_to_rgb.json
+  hot_min_delta: 5.0         # 보정할 때 가장 뜨거운 칸이 화면 중앙값보다 이만큼(℃) 높아야 히터로 인정
+  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차·불꽃 높이 오차 흡수용)
 
 
 # ---------------------------------------------------------------------
@@ -151,8 +150,8 @@ response:
   stop_on_camera_fault: true # (제안) 분사 중 일반 카메라가 고장 나 불을 확인할 수 없으면 펌프 정지
 
   pump:
-    pin: 18                  # 릴레이 입력 핀
-    active_high: true        # 릴레이가 HIGH에서 켜지면 true. 반대로 동작하면 false
+    pin: 18                  # ULN2003 드라이버 보드 IN1 (PWM으로 세기 조절, output_controller.py PUMP_PWM_HZ)
+    active_high: true        # ULN2003은 입력 HIGH에서 켜짐
                              # 시작·종료·예외·리셋 때 반드시 꺼진 상태로 (REQ-038)
 
   aim_servo:
@@ -161,8 +160,8 @@ response:
     max_pulse_ms: 2.5        # 서보 180° 펄스 폭
     home_angle: 90           # 대기 각도
     # 조준점 = 불 박스의 바닥 가운데 ((x1+x2)/2, y2), 일반 카메라 좌표 (12/4 확정)
-    # 서보가 1개(좌우)라 x만 각도로 바꿈. 확인 필요: 노즐을 화면 왼쪽/오른쪽 끝에 맞춰 각도를 재서 채움
-    x_to_angle: {x0: 0, angle0: 45, x1: 640, angle1: 135}
+    # 조준 보정(카메라 픽셀 → 바닥 cm → 서보 각도)은 웹 도구로 만들어 calibration/servo_aim.json에 저장
+    #   python -m calibration.servo_aim_web   (파일 경로·서보 핀·펄스 폭은 output/actuators_config.py 값을 씀)
 
   fan:
     pin: 24                  # L293D IN1

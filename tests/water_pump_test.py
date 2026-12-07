@@ -17,8 +17,10 @@ import sys
 from time import sleep
 
 # tests 폴더 안에서 실행해도 상위 폴더(프로젝트 폴더)의 output을 가져올 수 있게 함
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_DIR)
 
+from calibration.servo_aim import loadSprayTable
 from output import WaterPump, actuators_config
 
 # 펌프를 켜 두는 시간(초)
@@ -26,15 +28,18 @@ PUMP_ON_SECONDS = 1.0
 
 # ---- 펌프 설정 (직접 확인한 값으로 바꾸세요. 확정되면 actuators_config.py로 옮겨 함께 씁니다) ----
 PWM_FREQUENCY = 500       # PWM 주파수(Hz). None이면 세기 조절 없이 켜기/끄기만 (펌프가 PWM으로 안 돌 때)
-SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] - 직접 재서 채움
+SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] 실측 전 예시값
 MAX_ON_SEC = 3.0          # 안전장치 확인용으로 짧게 둔 최대 분사 시간(초)
+
+# 웹 보정 도구(python -m calibration.servo_aim_web)에서 시험 분사로 만든 실측 분사표가 있으면 그걸 씀
+spray_table = loadSprayTable(os.path.join(PROJECT_DIR, actuators_config.AIM_CALIBRATION_FILE)) or SPRAY_TABLE
 
 pump = WaterPump(
     actuators_config.PUMPS["pump1"],
     active_high=actuators_config.PUMP_ACTIVE_HIGH,
     name="pump1",
     pwm_frequency=PWM_FREQUENCY,
-    spray_table=SPRAY_TABLE,
+    spray_table=spray_table,
     max_on_sec=MAX_ON_SEC,
 )
 

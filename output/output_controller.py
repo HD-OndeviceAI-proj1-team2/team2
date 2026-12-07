@@ -31,15 +31,15 @@ cmd 딕셔너리에서 쓰는 값
 안전장치 (AGENTS.md 4-4, REQ-035·038)
   - 작업자 인터록: 작업자가 있으면(또는 모르면) 조준·분사를 시작하지 않고, 분사 중이면 바로 멈춤
   - 한 번 분사는 PUMP_MAX_SEC 이내 (WaterPump가 시간이 되면 저절로 끔), 대피 한 번에 SPRAY_MAX_COUNT회까지
-  - 서보 범위 밖이거나 조준 계산을 할 수 없으면(homography.npy 없음 등) 분사하지 않음
+  - 서보 범위 밖이거나 조준 계산을 할 수 없으면(조준 보정 파일 없음 등) 분사하지 않음
   - 끌 때는 다른 장치에서 오류가 나도 펌프부터 반드시 끔
 """
 
 import os
 import time
 
+from calibration.servo_aim import loadAimCalculator, loadSprayTable
 from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
-from output.servo import AimCalculator
 
 COUNTDOWN_SEC = 5            # 조준한 뒤 분사까지 기다리는 시간 (초)
 FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
@@ -47,18 +47,15 @@ PUMP_MAX_SEC = 8.0           # 안전장치: 한 번 분사의 최대 시간 (�
 SPRAY_MAX_COUNT = 3          # 안전장치: 대피 한 번(리셋 전까지)에 분사할 수 있는 최대 횟수 (가정값, 결정 필요)
 HOME_ANGLE = 0               # 평상시 서보 각도 (도)
 
-# ---- 조준·펌프 보정값 (직접 잰 값으로 바꾸세요. tests/servo_test.py, tests/water_pump_test.py와 같은 값이어야 함) ----
+# ---- 조준 보정값: 웹 보정 도구(python -m calibration.servo_aim_web)가 만든 파일에서 읽음 ----
+#   카메라 픽셀 -> 바닥 cm 행렬, 펌프 위치, 서보 중앙 방향·반전·배율·트림 (tests/servo_test.py도 같은 파일 사용)
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HOMOGRAPHY_FILE = os.path.join(PROJECT_DIR, "homography.npy")  # 카메라 픽셀 -> 바닥 cm (보정 때 만든 파일)
-PUMP_X = -20.0               # 펌프(서보 회전축)의 바닥 좌표 x (cm)
-PUMP_Y = 20.0                # 펌프(서보 회전축)의 바닥 좌표 y (cm)
-CENTER_HEADING = 0.0         # 서보가 0도일 때 노즐이 가리키는 방향 (도)
-REVERSE = False              # 서보가 반대로 돌면 True
-TRIM = 0.0                   # 항상 같은 쪽으로 빗나가면 조정 (도)
-GAIN = 1.0                   # 양옆으로 갈수록 덜/더 돌면 조정
-SERVO_DETACH_SEC = 0.7       # 서보가 멈추고 이 시간(초)이 지나면 신호를 끊어 떨림 방지
+AIM_FILE = os.path.join(PROJECT_DIR, actuators_config.AIM_CALIBRATION_FILE)
+# ---- 펌프 보정값 (직접 잰 값으로 바꾸세요. tests/water_pump_test.py와 같은 값이어야 함) ----
+SERVO_DETACH_SEC = 0.7      # 서보가 멈추고 이 시간(초)이 지나면 신호를 끊어 떨림 방지
 PUMP_PWM_HZ = 500            # 펌프 PWM 주파수 (Hz). None이면 세기 조절 없이 켜기/끄기만
-SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] - 직접 재서 채움
+SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] 실측 전 예시값
+                                                        # 보정 파일에 실측 분사표가 있으면 그걸 씀 (웹 도구 시험 분사)
 
 
 class HardwareController:
@@ -66,15 +63,14 @@ class HardwareController:
         # pin_factory는 노트북에서 가짜 핀으로 시험할 때만 넘김. 평소에는 None
         cfg = actuators_config
 
-        # 조준 계산기: homography.npy가 없으면 조준할 수 없으므로 분사도 하지 않음
-        aim = None
-        if os.path.exists(HOMOGRAPHY_FILE):
-            aim = AimCalculator(
-                HOMOGRAPHY_FILE, PUMP_X, PUMP_Y,
-                center_heading=CENTER_HEADING, reverse=REVERSE, trim=TRIM, gain=GAIN,
-            )
-        else:
-            print(f"    [하드웨어] {HOMOGRAPHY_FILE} 이 없어 조준·분사를 하지 않습니다. (LED·부저·환풍기는 동작)")
+        # 조준 계산기: 조준 보정 파일이 없으면(또는 읽을 수 없으면) 조준할 수 없으므로 분사도 하지 않음
+        aim = loadAimCalculator(AIM_FILE)
+        if aim is None:
+            print(f"    [하드웨어] 조준 보정({AIM_FILE})을 쓸 수 없어 조준·분사를 하지 않습니다. (LED·부저·환풍기는 동작)")
+        spray_table = loadSprayTable(AIM_FILE)
+        if spray_table is None:
+            spray_table = SPRAY_TABLE
+            print("    [하드웨어] 실측 분사표가 없어 예시값을 씁니다. (웹 보정 도구에서 시험 분사로 채우세요)")
 
         self.led = Led(red_pin=cfg.RED_PIN, green_pin=cfg.GREEN_PIN, yellow_pin=cfg.YELLOW_PIN,
                        pin_factory=pin_factory)
@@ -86,7 +82,7 @@ class HardwareController:
         )
         self.pump = WaterPump(
             cfg.PUMPS["pump1"], active_high=cfg.PUMP_ACTIVE_HIGH, pin_factory=pin_factory, name="pump1",
-            pwm_frequency=PUMP_PWM_HZ, spray_table=SPRAY_TABLE, max_on_sec=PUMP_MAX_SEC,
+            pwm_frequency=PUMP_PWM_HZ, spray_table=spray_table, max_on_sec=PUMP_MAX_SEC,
         )
 
         self.cmd = {"level": 0}
@@ -231,7 +227,7 @@ class HardwareController:
     def _aim(self, point):
         """불 좌표(픽셀)로 서보를 돌림. 분사해도 되는 조준이면 계산 결과, 아니면 None"""
         if self.servo.aim is None:
-            self._note("homography.npy가 없어 조준할 수 없습니다.")
+            self._note("조준 보정 파일이 없어 조준할 수 없습니다. (python -m calibration.servo_aim_web)")
             return None
         result = self.servo.aim_at(point[0], point[1])
         if result is None:

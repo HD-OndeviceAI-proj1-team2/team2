@@ -97,6 +97,7 @@ class HardwareController:
         self.last_note = None        # 마지막으로 출력한 안내 (같은 안내를 0.5초마다 반복 출력하지 않으려고)
 
         self._home()                 # 서보는 중앙에서 시작
+        self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
 
         self._home()                 # 서보는 중앙에서 시작
         self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
@@ -151,6 +152,7 @@ class HardwareController:
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
 
         # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
+        """
         if c.get("workers_present") is not False:
             self.fire_since = None
             if self.state in ("카운트다운", "분사중"):
@@ -159,6 +161,7 @@ class HardwareController:
             self._home()
             self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
             return
+        """
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
         point = c["fire_points"][0] if fire else None

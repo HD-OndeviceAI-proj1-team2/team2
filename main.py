@@ -214,6 +214,7 @@ def vision_thread(
     camera: RGBCamera,
     feed: DashboardFeed
 ) -> None:
+    last_sent = 0.0
     try:
         while not stop_ev.is_set():
             try:
@@ -228,10 +229,15 @@ def vision_thread(
                     )
                 # 웹으로 영상 전달
                 try:
+                    img = data["frame"]
+                    if feed.stream_scale != 1.0:
+                        img = cv2.resize(img, None,
+                                         fx=feed.stream_scale,
+                                         fy=feed.stream_scale,
+                                         interpolation=cv2.INTER_AREA)
                     success, jpeg = cv2.imencode(
-                        ".jpg",
-                        data["frame"],
-                        [cv2.IMWRITE_JPEG_QUALITY, 75]
+                        ".jpg", img,
+                        [cv2.IMWRITE_JPEG_QUALITY, feed.jpeg_quality]
                     )
                     if success:
                         feed.publishCamera(

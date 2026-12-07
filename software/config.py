@@ -22,8 +22,11 @@ class Config:
 
     # ---- 가스 (센서 단위 그대로, 예시값) ----
     # TODO: 가스 센서(PCF8591)는 0~255 값을 줌. MQ-2로 직접 재서 0~255 안의 값으로 바꿔야 함
-    GAS_WARN: float = 100.0         # 빼야댐 제발!
     GAS_DANGER: float = 130.0
+
+    WARN_HOLD_SEC: float = 1.0
+    FIRE_HOLD_SEC: float = 1.0
+    GAS_WARMUP_SEC: float = 180.0
 
     # ---- ROI (RGB 좌표 px) ----
     ROI_RADIUS_PX: float = 40.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름

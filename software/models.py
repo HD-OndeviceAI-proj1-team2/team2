@@ -46,6 +46,8 @@ class RoiState:
     max_temp: float = 0.0
     level: Level = Level.NORMAL
     warn_since: Optional[float] = None   # 경보 타이머 (None = 꺼짐)
+    hot_since: Optional[float] = None
+    fire_since: Optional[float] = None
     reason: str = ""
 
 

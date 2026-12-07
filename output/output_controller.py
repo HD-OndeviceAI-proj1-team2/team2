@@ -8,7 +8,7 @@
   close()             : 프로그램을 끝낼 때 모든 장치를 끄고 핀 반납
 
 cmd 딕셔너리에서 쓰는 값
-  level            : 3이면 대피, 그 밖은 대피 아님
+  level : 0 정상, 1 주의(CHECK), 2 경보(WARN), 3 대피(DANGER)
   workers_present  : 구역에 작업자가 있으면 True. None(모름)도 '있음'으로 봄 (작업자 인터록)
   fire_present     : 불이 보이는지
   fire_points      : 불 좌표 목록 [[x, y], ...] (일반 카메라 픽셀, 불 박스의 아래 가운데). 첫 번째를 조준
@@ -33,6 +33,8 @@ cmd 딕셔너리에서 쓰는 값
   - 한 번 분사는 PUMP_MAX_SEC 이내 (WaterPump가 시간이 되면 저절로 끔), 대피 한 번에 SPRAY_MAX_COUNT회까지
   - 서보 범위 밖이거나 조준 계산을 할 수 없으면(조준 보정 파일 없음 등) 분사하지 않음
   - 끌 때는 다른 장치에서 오류가 나도 펌프부터 반드시 끔
+
+정상(리셋) → 모두 OFF, 서보 중앙, 초록 LED ON
 """
 
 import os
@@ -86,7 +88,8 @@ class HardwareController:
         )
 
         self.cmd = {"level": 0}
-        self.state = "대기"          # 대기 → 경보중 → 카운트다운 → 분사중 → (경보중 / 분사한도)
+        self.prev_level = 0          # 이전 위험 단계
+        self.state = "대기"           # 대기 → 경보중 → 카운트다운 → 분사중 → (경보중 / 분사한도)
         self.t0 = 0.0                # 카운트다운 시작 시각
         self.last_count = None       # 마지막으로 출력한 카운트다운 숫자
         self.fire_since = None       # 불이 계속 보이기 시작한 시각 (조준 시작 확인용)
@@ -94,6 +97,9 @@ class HardwareController:
         self.last_note = None        # 마지막으로 출력한 안내 (같은 안내를 0.5초마다 반복 출력하지 않으려고)
 
         self._home()                 # 서보는 중앙에서 시작
+
+        self._home()                 # 서보는 중앙에서 시작
+        self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
 
     # ------------------------------------------------------------------
     def handle_command(self, cmd: dict):
@@ -104,11 +110,35 @@ class HardwareController:
         """메인 루프가 0.5초마다 부름."""
         c, now = self.cmd, time.monotonic()
 
-        # ---- 대피가 아니면 전부 끔 ----
-        if c.get("level") != 3:
-            if self.state != "대기":
-                self.all_off()
-                self._go("대기", "대피 해제 → 모든 장치 OFF, 서보 중앙")
+        level = c.get("level", 0)
+
+        # ---- 위험 단계 변경 시 하드웨어 제어 ----
+        if level != self.prev_level:
+
+            # 이전 단계의 하드웨어 모두 끄기
+            self.all_off()
+            self.state = "대기"
+
+            # 정상
+            if level == 0:
+                self.led.on("green")
+                self._go("대기", "NORMAL → 모든 장치 OFF, 초록 LED ON")
+
+            # 주의
+            elif level == 1:
+                self.led.blink("yellow")
+                self._go("대기", "CHECK → 노란 LED 깜빡임")
+
+            # 경보
+            elif level == 2:
+                self.led.on("yellow")
+                self._go("대기", "WARN → 노란 LED ON")
+
+            # 이전 단계 갱신
+            self.prev_level = level
+
+        # ---- 대피 단계에서만 아래 로직 실행 ----
+        if level != 3:
             return
 
         # ---- 대피 진입 ----

@@ -29,7 +29,7 @@ class RGBCamera(FrameSource):
         model_path: str,
         width: int = 640,
         height: int = 480,
-        fps: int = 8,
+        fps: int = 10,
         threshold: float = 0.5,
         batteries=None,
         bbox_normalization=None,

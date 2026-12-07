@@ -27,6 +27,8 @@ loop_interval_sec: 0.5       # 판단을 몇 초에 한 번 할지.
 thermal:
   i2c_bus: 1                 # 기본 I2C (GPIO2=SDA, GPIO3=SCL). 확인: i2cdetect -y 1 에서 33이 보여야 함
   refresh_hz: 4              # MLX90640 갱신 속도 (0.5·1·2·4·8·16 중). 높을수록 노이즈↑ — 실측 후 결정
+  flip_horizontal: true      # 센서 배열을 좌우로 뒤집어 파이카메라 화면과 같은 방향으로 맞춤
+                             # (12/7 보정 웹에서 좌우 반대로 보임 확인). 센서 다는 방향을 바꾸면 다시 확인
 
   warn_temp: 60.0            # [T_WARN]  이 온도 이상이면 경고 후보 (REQ-001)
   warn_hold_sec: 1.0         # [WARN_HOLD_SEC] 위 상태가 이만큼 이어져야 경고
@@ -40,16 +42,11 @@ thermal:
   clear_hold_sec: 10.0       # [CLEAR_HOLD_SEC] 위 상태가 이만큼 유지되면 주의 (REQ-013)
 
   # [BATTERY_ZONES] 배터리 자리 = 점 4개로 정한 고정 영역 (REQ-014, 12/4 확정)
-  # 영역 안 칸들의 최고 온도로 경고·주의·대피를 판단한다.
-  # 점 순서: 왼쪽 위 → 오른쪽 위 → 오른쪽 아래 → 왼쪽 아래, 단위: 열화상 칸 (x 0~31, y 0~23)
-  # 확인 필요: 모형이 완성되면 실제 좌표로 채우기. 일반 카메라 좌표로 정할지도 팀에서 결정
-  battery_zones:
-    - id: 1
-      corners: [[4, 6], [10, 6], [10, 12], [4, 12]]      # 예시값
-    - id: 2
-      corners: [[13, 6], [19, 6], [19, 12], [13, 12]]    # 예시값
-    - id: 3
-      corners: [[22, 6], [28, 6], [28, 12], [22, 12]]    # 예시값
+  # 영역 안 열화상 칸들의 최고 온도로 경고·주의·대피를 판단한다.
+  # 12/7: 영역은 일반 카메라(IMX500) 픽셀 좌표로 정한다 (열화상 32×24보다 배터리 모서리가 선명함).
+  #   보정 웹 3번 탭에서 배터리 모서리를 클릭 → calibration.file(thermal_to_rgb.json)의 battery_zones에 저장.
+  #   온도는 칸 중심이 영역 안에 드는 열화상 칸들의 최고값.
+  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.battery_zones · zoneMaxTemp(frame, id)
 
   roi:
     min_temp: 60.0           # 이 온도 이상인 칸은 ROI로 저장 (관제 표시·불 대조용). 보통 warn_temp와 같게 둠
@@ -98,13 +95,14 @@ vision:
 # 두 카메라 좌표 맞추기 — 불 박스(일반 카메라) ↔ 200℃ ROI(열화상) 겹침 판단에 사용
 # ---------------------------------------------------------------------
 calibration:
-  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 3x3 행렬(호모그래피)을 웹 보정 도구로 만들어 file에 저장.
-  #   보정 도구: python -m calibration.thermal_rgb_web   (저장소 루트에서, main.py는 끈 상태로)
-  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.load(file, rgb_size)
-  # 두 카메라 위치·각도나 rgb.width/height가 바뀌면 다시 보정
-  file: calibration/thermal_to_rgb.json
-  hot_min_delta: 5.0         # 보정할 때 가장 뜨거운 칸이 화면 중앙값보다 이만큼(℃) 높아야 히터로 인정
-  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차·불꽃 높이 오차 흡수용)
+  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 3x3 행렬(호모그래피)을 웹 보정 도구로 만들어 file에 저장.
+  #   보정 도구: python -m calibration.thermal_rgb_web   (저장소 루트에서, main.py는 끈 상태로)
+  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.load(file, rgb_size)
+  # 두 카메라 위치·각도나 rgb.width/height가 바뀌면 다시 보정
+  file: calibration/thermal_to_rgb.json
+  hot_min_delta: 5.0         # 보정할 때 가장 뜨거운 칸이 화면 중앙값보다 이만큼(℃) 높아야 히터로 인정
+  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차·불꽃 높이 오차 흡수용)
+  battery_count: 3           # 모형의 배터리 수. 보정 웹이 배터리 영역을 이만큼 찍었는지 확인할 때 씀
 
 
 # ---------------------------------------------------------------------

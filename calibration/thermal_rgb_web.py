@@ -14,7 +14,8 @@
      → 카메라 화면에서 히터 위치를 클릭하면 (열화상 점, 카메라 점) 한 쌍이 생긴다
      → 히터를 옮겨 가며 5~6곳 반복 (네 모서리 쪽으로 넓게, 세 곳이 한 줄이 되지 않게)
   2) [겹쳐 보기·미세조정] 카메라 화면 위에 변환한 열화상을 겹쳐 보고 슬라이더로 이동·확대·회전
-  3) [저장] → config.yaml calibration.file (기본 calibration/thermal_to_rgb.json)
+  3) [배터리 영역] 카메라 화면에서 배터리마다 모서리 4개를 클릭 (config.yaml calibration.battery_count개)
+  4) [저장] → config.yaml calibration.file (기본 calibration/thermal_to_rgb.json). 행렬과 배터리 영역을 함께 저장
 본 프로그램은 calibration.thermal_to_rgb.ThermalToRgb.load()로 그 파일을 읽는다.
 """
 import argparse
@@ -28,17 +29,18 @@ import yaml
 from flask import Flask, Response, jsonify, request
 
 from calibration.sources import LatestFrame, fakeTrueMatrix, startCamera, startFake, startThermal
-from calibration.thermal_to_rgb import (MIN_PAIRS, THERMAL_SIZE, Adjust, CalibrationData,
-                                        PointPair, loadCalibration, saveCalibration,
-                                        transformPoints)
+from calibration.thermal_to_rgb import (MIN_PAIRS, THERMAL_SIZE, ZONE_CORNERS, Adjust, BatteryZone,
+                                        CalibrationData, PointPair, cellsInZone, loadCalibration,
+                                        maxTempInCells, saveCalibration, sortCorners, transformPoints)
 
 VIEW_SCALE = 15            # 열화상 32x24 칸 → 화면 480x360 픽셀
 REFINE_RADIUS = 1          # 뜨거운 점 중심을 다듬을 때 주변 몇 칸까지 볼지
 JPEG_QUALITY = 75
-STREAM_FPS = {"camera": 10, "thermal": 6, "overlay": 8}
+STREAM_FPS = {"camera": 10, "thermal": 6, "overlay": 8, "zones": 8}
 
 # 화면에 그리는 색 (OpenCV는 B, G, R 순서)
 YELLOW, RED, GREEN, CYAN, WHITE, BLUE = (0, 255, 255), (0, 0, 255), (0, 220, 0), (255, 255, 0), (255, 255, 255), (255, 140, 0)
+MAGENTA = (255, 0, 255)
 
 
 # ---------------------------------------------------------------------
@@ -108,7 +110,8 @@ class CalibrationTool:
         self.rgb_size = (int(cfg["rgb"]["width"]), int(cfg["rgb"]["height"]))
         self.path = cfg["calibration"]["file"]
         self.hot_min_delta = float(cfg["calibration"]["hot_min_delta"])
-        self.zones = [(z["id"], z["corners"]) for z in cfg["thermal"].get("battery_zones") or []]
+        self.battery_count = int(cfg["calibration"]["battery_count"])
+        self.zone_points = []     # 지금 찍고 있는 배터리 영역의 점 (4개가 되면 영역 1개 완성)
         self.camera, self.thermal = LatestFrame(), LatestFrame()
         self.lock = threading.RLock()
         self.pick = None          # 열화상 화면에서 직접 고른 점 (None이면 가장 뜨거운 점 자동)
@@ -122,7 +125,8 @@ class CalibrationTool:
             self.true_matrix = fakeTrueMatrix(self.rgb_size)
             startFake(self.rgb_size, self.thermal, self.camera, self.true_matrix)
         else:
-            startThermal(cfg["thermal"]["refresh_hz"], self.thermal)
+            startThermal(cfg["thermal"]["refresh_hz"], self.thermal,
+                         bool(cfg["thermal"].get("flip_horizontal", False)))
             startCamera(self.rgb_size, self.camera)
 
     def _loadOrNew(self) -> CalibrationData:
@@ -173,6 +177,21 @@ class CalibrationTool:
             self.pick = refineSpot(t, cx, cy)
             self.message = f"열화상 점을 직접 골랐습니다 ({self.pick[0]:.1f}, {self.pick[1]:.1f}). 이제 카메라 화면에서 같은 곳을 클릭하세요"
 
+    def clickZone(self, x: float, y: float) -> None:
+        """배터리 모서리 한 점. 4점이 모이면 영역 1개 완성 (클릭 순서는 상관없음)"""
+        with self.lock:
+            self.zone_points.append((round(x, 1), round(y, 1)))
+            zid = len(self.data.battery_zones) + 1
+            if len(self.zone_points) < ZONE_CORNERS:
+                self.message = f"배터리 {zid}: 점 {len(self.zone_points)}/{ZONE_CORNERS}. 같은 배터리의 다음 모서리를 클릭하세요"
+                return
+            self.data.battery_zones.append(BatteryZone(zid, sortCorners(self.zone_points)))
+            self.zone_points = []
+            self.dirty = True
+            n = len(self.data.battery_zones)
+            self.message = (f"배터리 {zid} 영역을 만들었습니다 ({n}/{self.battery_count}). "
+                            + ("다음 배터리의 모서리를 클릭하세요" if n < self.battery_count else "다 찍었으면 저장하세요"))
+
     def action(self, name: str) -> None:
         with self.lock:
             if name == "undo" and self.data.pairs:
@@ -196,9 +215,27 @@ class CalibrationTool:
                     return
                 self.dirty = False
                 self.message = f"저장했습니다: {self.path}"
+                n = len(self.data.battery_zones)
+                if n != self.battery_count:
+                    self.message += f" — 주의: 배터리 영역 {n}개 (config.yaml battery_count는 {self.battery_count}개)"
             elif name == "reload":
                 self.data = self._loadOrNew()
+                self.zone_points = []
                 self.dirty = False
+            elif name == "zone_undo":
+                if self.zone_points:
+                    self.zone_points.pop()
+                    self.message = f"점을 하나 지웠습니다 ({len(self.zone_points)}/{ZONE_CORNERS})"
+                elif self.data.battery_zones:
+                    z = self.data.battery_zones.pop()
+                    self.dirty = True
+                    self.message = f"배터리 {z.id} 영역을 지웠습니다"
+            elif name == "zone_clear":
+                self.zone_points = []
+                if self.data.battery_zones:
+                    self.data.battery_zones.clear()
+                    self.dirty = True
+                self.message = "배터리 영역을 모두 지웠습니다"
 
     def setAdjust(self, d: dict) -> None:
         with self.lock:
@@ -229,6 +266,28 @@ class CalibrationTool:
     def _snapshot(self):
         with self.lock:
             return list(self.data.pairs), self.data.matrix(), self.alpha, self.show_zones
+
+    def _zoneSnapshot(self):
+        with self.lock:
+            return list(self.data.battery_zones), list(self.zone_points)
+
+    def _drawZones(self, view, m, t):
+        """배터리 영역(파란 사각형), 온도를 재는 열화상 칸 중심(파란 작은 점), 영역 최고 온도, 찍는 중인 점(분홍)"""
+        zones, points = self._zoneSnapshot()
+        for z in zones:
+            poly = np.asarray(z.corners, np.float64)
+            cv2.polylines(view, [np.int32(np.round(poly))], True, BLUE, 2)
+            cells = cellsInZone(m, z.corners)
+            for c in (transformPoints(m, cells) if len(cells) else []):
+                if finite(c):
+                    cv2.circle(view, ipt(c), 2, BLUE, -1)
+            hi = maxTempInCells(t, cells)
+            label = f"B{z.id} " + (f"{hi:.1f}C" if hi is not None else "out of thermal view")
+            drawText(view, label, (poly[0][0] + 4, max(poly[0][1] - 6, 14)), BLUE)
+        for i, p in enumerate(points):
+            cv2.circle(view, ipt(p), 5, MAGENTA, -1)
+            if i:
+                cv2.line(view, ipt(points[i - 1]), ipt(p), MAGENTA, 1)
 
     def _drawPairsOnCamera(self, view, pairs, m):
         warped = transformPoints(m, [p.thermal for p in pairs]) if pairs else []
@@ -281,7 +340,8 @@ class CalibrationTool:
         drawText(view, f"min {t.min():.1f}C  max {t.max():.1f}C", (8, h - 10))
         return view
 
-    def renderOverlay(self) -> np.ndarray:
+    def renderOverlay(self, force_zones: bool = False) -> np.ndarray:
+        """카메라 위에 열화상을 겹친 화면. force_zones면 '배터리 영역 표시'가 꺼져 있어도 영역을 그림 (3번 탭)"""
         frame, t = self.camera.get(), self.thermal.get()
         if frame is None or t is None:
             return placeholder(*self.rgb_size, "need both camera and thermal")
@@ -296,12 +356,8 @@ class CalibrationTool:
         border = transformPoints(m, [[-0.5, -0.5], [tw - 0.5, -0.5], [tw - 0.5, th - 0.5], [-0.5, th - 0.5]])
         if finite(border):
             cv2.polylines(view, [np.int32(np.round(border))], True, GREEN, 1)
-        if show_zones:
-            for zid, corners in self.zones:
-                poly = transformPoints(m, corners)
-                if finite(poly):
-                    cv2.polylines(view, [np.int32(np.round(poly))], True, BLUE, 2)
-                    drawText(view, f"zone {zid}", poly[0] + [4, 16], BLUE)
+        if show_zones or force_zones:
+            self._drawZones(view, m, t)
         self._drawPairsOnCamera(view, pairs, m)
         self._drawThermalPointOnCamera(view, m)
         return view
@@ -320,6 +376,12 @@ class CalibrationTool:
                 grid = [[x, y] for x in range(0, 32, 4) for y in range(0, 24, 4)]
                 diff = transformPoints(m, grid) - transformPoints(self.true_matrix, grid)
                 fake_err = round(float(np.linalg.norm(diff, axis=1).mean()), 1)
+            zones = []
+            for z in self.data.battery_zones:
+                cells = cellsInZone(m, z.corners)
+                hi = maxTempInCells(t, cells)
+                zones.append({"id": z.id, "corners": [list(c) for c in z.corners], "cells": int(len(cells)),
+                              "max_temp": None if hi is None else round(hi, 1)})
             return {
                 "camera_ok": self.camera.get() is not None, "camera_error": self.camera.error,
                 "thermal_ok": t is not None, "thermal_error": self.thermal.error,
@@ -336,6 +398,8 @@ class CalibrationTool:
                 "matrix": [[round(v, 5) for v in row] for row in m.tolist()],
                 "dirty": self.dirty, "saved_at": self.data.created, "file": self.path,
                 "rgb_size": list(self.rgb_size), "message": self.message, "fake_err": fake_err,
+                "zones": zones, "zone_points": len(self.zone_points), "zone_corners": ZONE_CORNERS,
+                "battery_count": self.battery_count,
             }
 
 
@@ -354,7 +418,8 @@ def mjpeg(render, fps):
 def createApp(tool: CalibrationTool) -> Flask:
     app = Flask(__name__)
     logging.getLogger("werkzeug").setLevel(logging.WARNING)   # 요청마다 한 줄씩 찍히지 않게
-    renders = {"camera": tool.renderCamera, "thermal": tool.renderThermal, "overlay": tool.renderOverlay}
+    renders = {"camera": tool.renderCamera, "thermal": tool.renderThermal, "overlay": tool.renderOverlay,
+               "zones": lambda: tool.renderOverlay(force_zones=True)}
 
     @app.get("/")
     def index():
@@ -379,6 +444,8 @@ def createApp(tool: CalibrationTool) -> Flask:
             tool.clickCamera(x, y)
         elif d.get("kind") == "thermal":
             tool.clickThermal(x, y)
+        elif d.get("kind") == "zone":
+            tool.clickZone(x, y)
         return jsonify(tool.stateJson())
 
     @app.post("/api/action")
@@ -438,6 +505,7 @@ PAGE = """<!doctype html>
   <nav>
     <button data-tab="pairs" class="on">1. 점 짝 모으기</button>
     <button data-tab="overlay">2. 겹쳐 보기·미세조정</button>
+    <button data-tab="zones">3. 배터리 영역</button>
   </nav>
   <button id="save" class="save" data-act="save">저장</button>
   <span id="status"></span>
@@ -480,13 +548,32 @@ PAGE = """<!doctype html>
     </div>
     <div class="bar"><button data-act="reset_adjust">미세조정 초기화</button></div>
     <div class="legend"><span style="color:#3ccf7a">초록 테두리 = 열화상 시야</span>
-      <span style="color:#008cff">파란 사각형 = 배터리 영역(config.yaml)</span>
+      <span style="color:#008cff">파란 사각형 = 배터리 영역(3번 탭)</span>
       <span style="color:#00ffff">하늘색 + = 지금 열화상 점</span>
       <span style="color:#ffff00">노란 점 = 클릭한 점</span> <span style="color:#ff0000">빨간 X = 변환한 열화상 점</span></div>
     <div class="imgs" style="margin-top:8px">
       <figure><img data-src="/stream/overlay"><figcaption>겹쳐 보기</figcaption></figure>
     </div>
     <div>변환 행렬 (열화상 칸 → 카메라 픽셀)<br><pre id="matrix">-</pre></div>
+  </section>
+
+  <section id="tab-zones">
+    <div class="guide"><ol>
+      <li>1·2번 보정을 먼저 끝냅니다. 배터리 온도는 그 행렬로 찾은 열화상 칸에서 잽니다.</li>
+      <li>화면에서 배터리 한 개의 <b>모서리 4개</b>를 클릭합니다 (순서 상관없음, <b>분홍 점</b>).
+        4번째 점을 찍으면 영역이 생깁니다 (<b>파란 사각형</b>). 번호는 찍은 순서대로 1, 2, 3…</li>
+      <li>배터리 수만큼 반복한 뒤 <b>저장</b>합니다. 잘못 찍었으면 [마지막 점/영역 지우기].</li>
+      <li><b>파란 작은 점</b> = 온도를 재는 열화상 칸 중심. 히터를 배터리 자리에 올려 그 배터리 온도만 오르는지 확인하세요.</li>
+    </ol></div>
+    <div class="bar">
+      <button data-act="zone_undo">마지막 점/영역 지우기</button>
+      <button data-act="zone_clear">영역 모두 지우기</button>
+      <span id="zone-info"></span>
+    </div>
+    <div class="imgs">
+      <figure><img data-src="/stream/zones" data-click="zone"><figcaption>카메라 + 열화상 (배터리 모서리 클릭)</figcaption></figure>
+    </div>
+    <table id="zones"></table>
   </section>
 </main>
 <script>
@@ -514,6 +601,7 @@ async function post(url, body) {
 }
 document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
   if (b.dataset.act === 'clear' && !confirm('점 짝을 모두 지울까요?')) return;
+  if (b.dataset.act === 'zone_clear' && !confirm('배터리 영역을 모두 지울까요?')) return;
   post('/api/action', {name: b.dataset.act});
 });
 document.querySelectorAll('img[data-click]').forEach(img => img.addEventListener('click', e => {
@@ -551,6 +639,8 @@ function render(j) {
     + ` · 점 짝 ${j.pairs.length}개` + (j.computed ? ' <span class="ok">계산됨</span>' : ` <span class="warn">${j.min_pairs}개 필요</span>`)
     + (j.mean_err != null ? ` · 평균 오차 ${j.mean_err}px` : '')
     + (j.fake_err != null ? ` · [가짜 입력] 정답과 차이 ${j.fake_err}px` : '')
+    + ` · 배터리 영역 ` + (j.zones.length === j.battery_count ? `<span class="ok">${j.zones.length}/${j.battery_count}</span>`
+                                                            : `<span class="warn">${j.zones.length}/${j.battery_count}</span>`)
     + ` · ${j.dirty ? '<span class="warn">저장 안 한 변경 있음</span>' : '저장됨: ' + saved}`;
   $('#save').classList.toggle('dirty', j.dirty);
   $('#msg').textContent = j.message || '-';
@@ -560,6 +650,12 @@ function render(j) {
   $('#pairs').innerHTML = j.pairs.length ? '<tr><th>#</th><th>열화상 (칸)</th><th>카메라 (px)</th><th>오차 (px)</th></tr>'
     + j.pairs.map((p, i) => `<tr><td>${i + 1}</td><td>${p.thermal[0].toFixed(2)}, ${p.thermal[1].toFixed(2)}</td>`
       + `<td>${p.rgb[0].toFixed(0)}, ${p.rgb[1].toFixed(0)}</td><td>${p.err}</td></tr>`).join('') : '';
+  $('#zone-info').textContent = j.zone_points
+    ? `배터리 ${j.zones.length + 1}: 점 ${j.zone_points}/${j.zone_corners}`
+    : `다음: 배터리 ${j.zones.length + 1}의 모서리 클릭`;
+  $('#zones').innerHTML = j.zones.length ? '<tr><th>배터리</th><th>모서리 (카메라 px)</th><th>열화상 칸 수</th><th>최고 온도</th></tr>'
+    + j.zones.map(z => `<tr><td>${z.id}</td><td>${z.corners.map(c => c[0].toFixed(0) + ',' + c[1].toFixed(0)).join(' / ')}</td>`
+      + `<td>${z.cells || '<span class="bad">0 (시야 밖)</span>'}</td><td>${z.max_temp == null ? '-' : z.max_temp + '°C'}</td></tr>`).join('') : '';
   // 사용자가 슬라이더를 움직이는 중이 아니면 서버 값으로 맞춤
   if (!timer && !pending) {
     const a = {...j.adjust, alpha: j.alpha};

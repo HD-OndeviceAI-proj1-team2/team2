@@ -35,14 +35,16 @@ class SafetyEngine:
 
     def gas_level(self, gas: Optional[float]) -> Level:
         c = self.cfg
+
         if gas is None:
             lv = Level.NORMAL
-        elif gas > c.GAS_DANGER:
+
+        elif gas >= c.GAS_DANGER:
             lv = Level.DANGER
-        elif gas > c.GAS_WARN:
-            lv = Level.WARN
+
         else:
             lv = Level.NORMAL
+        
         if lv == Level.DANGER:
             self._gas_danger_latched = True
         return Level.DANGER if self._gas_danger_latched else lv

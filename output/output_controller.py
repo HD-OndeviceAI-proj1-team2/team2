@@ -125,7 +125,7 @@ class HardwareController:
             self.fire_since = None
             if self.state in ("카운트다운", "분사중"):
                 self.pump.off()
-                self._after_spray("경보중", "작업자 있음 → 분사 중지 (작업자 인터록)")
+                self._after_spray("작업자 있음 → 분사 중지 (작업자 인터록)")
             self._home()
             self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
             return
@@ -138,7 +138,7 @@ class HardwareController:
             self.fire_since = None
             if self.state == "분사중":
                 self.pump.off()
-                self._after_spray("경보중", "불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
+                self._after_spray("불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
             elif self.state == "카운트다운":
                 self._go("경보중", "카운트다운 중 불 사라짐 → 분사 취소, 서보 중앙")
             self._home()

@@ -1,8 +1,22 @@
-"""IMX500 AI 카메라 입력 및 객체 탐지."""
+"""IMX500 AI 카메라 입력 및 객체 탐지.
+
+박스 좌표 해석 (불 좌표 → 서보 조준의 출발점이라 중요)
+  picamera2의 convert_inference_coords()는 박스를 '0~1로 정규화된 (y0, x0, y1, x1)'로 받는다.
+  그런데 Ultralytics(YOLO)로 만든 IMX500 모델은 '모델 입력 픽셀 단위 (x0, y0, x1, y1)'로 준다.
+  그대로 넘기면 좌표가 화면 밖으로 나갔다가 오른쪽 아래 구석(640, 480)으로 잘려서,
+  불 위치와 상관없이 같은 좌표가 나온다 → 열화상 확인에서 오감지로 버려지고 서보가 움직이지 않음.
+  해석 방법을 정하는 순서:
+    1) config.yaml vision.bbox_normalization / bbox_order (null이 아니면 이 값)
+    2) 모델(.rpk)에 들어 있는 정보(network intrinsics)
+    3) 둘 다 없으면 첫 탐지 결과의 값 크기로 판단: 1보다 크면 픽셀 단위 → Ultralytics 방식(나누기 + x,y 순서)
+  정한 방법은 시작할 때 한 번 출력한다 ([RGB] 박스 좌표 ...).
+"""
 
 from __future__ import annotations
 
 import time
+
+import numpy as np
 
 from input.base import FrameSource
 from software.models import FireObject
@@ -18,11 +32,21 @@ class RGBCamera(FrameSource):
         fps: int = 8,
         threshold: float = 0.5,
         batteries=None,
+        bbox_normalization=None,
+        bbox_order=None,
     ):
+        """bbox_normalization: True면 박스를 모델 입력 크기로 나눔 / bbox_order: "yx" 또는 "xy".
+        None이면 모델 정보 → 없으면 첫 탐지 결과로 자동 판단 (파일 위 설명 참고)"""
         super().__init__("rgb", (width, height), fps)
 
         self.model_path = model_path
         self.threshold = threshold
+
+        self.bbox_normalization = bbox_normalization
+        self.bbox_order = bbox_order
+        self.input_h = None          # 모델 입력 높이 (open()에서 채움)
+        self._bbox_auto = False      # 모델 정보도 설정도 없어 값 크기로 판단해야 하는지
+        self._bbox_reported = False  # 판단 결과를 한 번 출력했는지
 
         self.cam = None
         self.imx500 = None
@@ -44,6 +68,20 @@ class RGBCamera(FrameSource):
 
         self.imx500 = IMX500(self.model_path)
 
+        # 박스 좌표 해석 방법: 설정 → 모델 정보 → (없으면) 첫 탐지 결과로 자동 판단
+        intr = self.imx500.network_intrinsics
+        self.input_h = self.imx500.get_input_size()[1]
+        keep_aspect = False
+        if intr is not None:
+            if self.bbox_normalization is None:
+                self.bbox_normalization = bool(getattr(intr, "bbox_normalization", False))
+            if self.bbox_order is None:
+                self.bbox_order = getattr(intr, "bbox_order", None) or "yx"
+            keep_aspect = bool(getattr(intr, "preserve_aspect_ratio", False))
+        self._bbox_auto = self.bbox_normalization is None or self.bbox_order is None
+        if not self._bbox_auto:
+            self._reportBbox("설정/모델 정보")
+
         self.cam = Picamera2(
             self.imx500.camera_num
         )
@@ -62,6 +100,8 @@ class RGBCamera(FrameSource):
         self.imx500.show_network_fw_progress_bar()
 
         self.cam.start(config)
+        if keep_aspect:
+            self.imx500.set_auto_aspect_ratio()
 
         print("[RGB] AI 카메라 연결 완료")
 
@@ -99,7 +139,7 @@ class RGBCamera(FrameSource):
         if len(outputs) < 3:
             raise RuntimeError("지원하지 않는 모델 출력 형식")
 
-        boxes = outputs[0][0]
+        boxes = self._toNormalizedYx(outputs[0][0])
         scores = outputs[1][0]
         classes = outputs[2][0]
 
@@ -173,6 +213,31 @@ class RGBCamera(FrameSource):
             "detections": detections,
             "timestamp": time.monotonic()
         }
+
+
+    def _toNormalizedYx(self, boxes):
+        """모델 박스 → convert_inference_coords가 받는 0~1 (y0, x0, y1, x1)"""
+        boxes = np.asarray(boxes, dtype=np.float32)
+        if self._bbox_auto and boxes.size and float(np.max(boxes)) > 0:
+            # 모델 정보·설정이 없음 → 값 크기로 판단하고 고정 (픽셀 단위로 나오는 모델 = Ultralytics)
+            pixel_units = float(np.max(boxes)) > 1.5
+            if self.bbox_normalization is None:
+                self.bbox_normalization = pixel_units
+            if self.bbox_order is None:
+                self.bbox_order = "xy" if pixel_units else "yx"
+            self._bbox_auto = False
+            self._reportBbox("첫 탐지 결과로 자동 판단")
+        if self.bbox_normalization:
+            boxes = boxes / float(self.input_h)
+        if self.bbox_order == "xy":
+            boxes = boxes[:, [1, 0, 3, 2]]
+        return boxes
+
+    def _reportBbox(self, why: str) -> None:
+        if not self._bbox_reported:
+            print(f"[RGB] 박스 좌표 해석 ({why}): 입력 크기로 나누기={self.bbox_normalization}, "
+                  f"순서={self.bbox_order}  (불 박스가 엉뚱하면 config.yaml vision.bbox_* 로 직접 지정)")
+            self._bbox_reported = True
 
 
     def get_vision_data(self):

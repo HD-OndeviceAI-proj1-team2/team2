@@ -369,6 +369,8 @@ def main() -> None:
         model_path=str(ROOT_DIR / cfg["vision"]["imx500_model_path"]),
         width=rgb_size[0], height=rgb_size[1], fps=int(cfg["rgb"]["fps"]),
         threshold=min(float(cfg["vision"]["worker_min_conf"]), float(cfg["vision"]["fire_min_conf"])),
+        bbox_normalization=cfg["vision"].get("bbox_normalization"),   # null = 모델 정보·자동 판단
+        bbox_order=cfg["vision"].get("bbox_order"),
     )
 
     # ------------------------------------------------------------------

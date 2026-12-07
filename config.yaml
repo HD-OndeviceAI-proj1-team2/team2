@@ -73,7 +73,7 @@ rgb:
   device: 0                  # opencv일 때 카메라 번호
   width: 640
   height: 480
-  fps: 30
+  fps: 10
 
 vision:
   model_path: models/fire_worker_ncnn_model   # 폴더 이름이 _ncnn_model 로 끝나야 Ultralytics가 NCNN으로 인식

@@ -95,14 +95,14 @@ vision:
 # 두 카메라 좌표 맞추기 — 불 박스(일반 카메라) ↔ 200℃ ROI(열화상) 겹침 판단에 사용
 # ---------------------------------------------------------------------
 calibration:
-  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 3x3 행렬(호모그래피)을 웹 보정 도구로 만들어 file에 저장.
-  #   보정 도구: python -m calibration.thermal_rgb_web   (저장소 루트에서, main.py는 끈 상태로)
-  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.load(file, rgb_size)
-  # 두 카메라 위치·각도나 rgb.width/height가 바뀌면 다시 보정
-  file: calibration/thermal_to_rgb.json
-  hot_min_delta: 5.0         # 보정할 때 가장 뜨거운 칸이 화면 중앙값보다 이만큼(℃) 높아야 히터로 인정
-  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차·불꽃 높이 오차 흡수용)
-  battery_count: 3           # 모형의 배터리 수. 보정 웹이 배터리 영역을 이만큼 찍었는지 확인할 때 씀
+  # 열화상 (x, y) 칸 → 일반 카메라 픽셀로 바꾸는 3x3 행렬(호모그래피)을 웹 보정 도구로 만들어 file에 저장.
+  #   보정 도구: python -m calibration.thermal_rgb_web   (저장소 루트에서, main.py는 끈 상태로)
+  #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.load(file, rgb_size)
+  # 두 카메라 위치·각도나 rgb.width/height가 바뀌면 다시 보정
+  file: calibration/thermal_to_rgb.json
+  hot_min_delta: 5.0         # 보정할 때 가장 뜨거운 칸이 화면 중앙값보다 이만큼(℃) 높아야 히터로 인정
+  overlap_margin_px: 20      # 불 박스를 이만큼 넓혀서 ROI와 겹치는지 봄 (보정 오차·불꽃 높이 오차 흡수용)
+  battery_count: 3           # 모형의 배터리 수. 보정 웹이 배터리 영역을 이만큼 찍었는지 확인할 때 씀
 
 
 # ---------------------------------------------------------------------

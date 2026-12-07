@@ -7,7 +7,9 @@
 
 좌표 약속
   - 열화상: 칸 (x, y)의 "중심"이 정수 (x, y). x 0~31, y 0~23.
-            센서가 주는 배열 그대로(회전·반전 없음). config.yaml battery_zones와 같은 좌표.
+            config.yaml thermal.flip_horizontal이 true면 센서 배열을 좌우로 뒤집은 뒤의 좌표
+            (파이카메라 화면과 같은 방향). config.yaml battery_zones와 같은 좌표.
+            열화상을 읽는 코드(input/thermal_camera.py 포함)는 모두 이 설정대로 뒤집어야 한다.
   - 일반 카메라: 픽셀 (x, y). 해상도는 config.yaml rgb.width / rgb.height.
     해상도가 바뀌면 픽셀 좌표가 달라지므로 다시 보정해야 한다.
   - 호모그래피는 평면 하나(바닥·배터리 윗면 높이)에서만 정확하다. 높이가 다른 물체

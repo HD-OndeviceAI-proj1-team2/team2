@@ -40,8 +40,11 @@ class LatestFrame:
             return self._frame
 
 
-def startThermal(refresh_hz: float, out: LatestFrame) -> None:
-    """MLX90640을 열고, 읽은 24x32 온도(℃) 배열을 계속 out에 넣는 스레드 시작"""
+def startThermal(refresh_hz: float, out: LatestFrame, flip_horizontal: bool = False) -> None:
+    """MLX90640을 열고, 읽은 24x32 온도(℃) 배열을 계속 out에 넣는 스레드 시작.
+
+    flip_horizontal: config.yaml thermal.flip_horizontal. True면 좌우를 뒤집어 파이카메라 화면과 방향을 맞춤
+    """
 
     def run():
         try:
@@ -61,7 +64,10 @@ def startThermal(refresh_hz: float, out: LatestFrame) -> None:
             except (ValueError, RuntimeError, OSError) as e:
                 out.error = f"열화상 읽기 오류: {e}"
                 continue
-            out.put(np.array(buf, np.float32).reshape(24, 32))
+            frame = np.array(buf, np.float32).reshape(24, 32)
+            if flip_horizontal:
+                frame = np.ascontiguousarray(frame[:, ::-1])   # 왼쪽 ↔ 오른쪽
+            out.put(frame)
 
     threading.Thread(target=run, daemon=True).start()
 

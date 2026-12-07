@@ -27,6 +27,8 @@ loop_interval_sec: 0.5       # 판단을 몇 초에 한 번 할지.
 thermal:
   i2c_bus: 1                 # 기본 I2C (GPIO2=SDA, GPIO3=SCL). 확인: i2cdetect -y 1 에서 33이 보여야 함
   refresh_hz: 4              # MLX90640 갱신 속도 (0.5·1·2·4·8·16 중). 높을수록 노이즈↑ — 실측 후 결정
+  flip_horizontal: true      # 센서 배열을 좌우로 뒤집어 파이카메라 화면과 같은 방향으로 맞춤
+                             # (12/7 보정 웹에서 좌우 반대로 보임 확인). 센서 다는 방향을 바꾸면 다시 확인
 
   warn_temp: 60.0            # [T_WARN]  이 온도 이상이면 경고 후보 (REQ-001)
   warn_hold_sec: 1.0         # [WARN_HOLD_SEC] 위 상태가 이만큼 이어져야 경고

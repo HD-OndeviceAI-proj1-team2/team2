@@ -122,7 +122,8 @@ class CalibrationTool:
             self.true_matrix = fakeTrueMatrix(self.rgb_size)
             startFake(self.rgb_size, self.thermal, self.camera, self.true_matrix)
         else:
-            startThermal(cfg["thermal"]["refresh_hz"], self.thermal)
+            startThermal(cfg["thermal"]["refresh_hz"], self.thermal,
+                         bool(cfg["thermal"].get("flip_horizontal", False)))
             startCamera(self.rgb_size, self.camera)
 
     def _loadOrNew(self) -> CalibrationData:

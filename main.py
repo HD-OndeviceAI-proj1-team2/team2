@@ -222,6 +222,8 @@ def vision_thread(hub: SensorHub, camera: RGBCamera) -> None:
                     stop_ev.wait(0.05)
 
             except Exception as e:
+                # 오류 원인 출력
+                print(f"[RGB 오류 원인] {type(e).__name__}: {e}")
                 hub.invalidate(
                     "vision",
                     f"AI 카메라 오류: {e}"

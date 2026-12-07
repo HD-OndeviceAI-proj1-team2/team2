@@ -29,6 +29,7 @@ from pathlib import Path
 from dataclasses import replace
 
 import yaml
+import cv2
 
 from calibration.thermal_to_rgb import ThermalToRgb      # 열화상 픽셀 → RGB 픽셀, 배터리 영역 (thermal_to_rgb.json)
 from input.pcf8591 import PCF8591                  # 가스 센서 (0~255)
@@ -208,23 +209,43 @@ def thermal_thread(hub: SensorHub, camera: ThermalCamera) -> None:
         print("[THERMAL] 스레드 종료")
 
 
-def vision_thread(hub: SensorHub, camera: RGBCamera) -> None:
-    """AI 카메라의 작업자 수·불 목록을 계속 읽어 hub에 넣음"""
+def vision_thread(
+    hub: SensorHub,
+    camera: RGBCamera,
+    feed: DashboardFeed
+) -> None:
     try:
         while not stop_ev.is_set():
             try:
                 camera.open()
-                data = camera.get_vision_data()
-
-                if data is not None:
-                    workers, fires = data
-                    hub.set_vision(workers, fires)
-                else:
+                # AI 카메라 영상 및 탐지 결과 읽기
+                data = camera.read()
+                # 판단 코드에 탐지 결과 전달
+                if data["valid"]:
+                    hub.set_vision(
+                        data["workers"],
+                        data["fires"]
+                    )
+                # 웹으로 영상 전달
+                try:
+                    success, jpeg = cv2.imencode(
+                        ".jpg",
+                        data["frame"],
+                        [cv2.IMWRITE_JPEG_QUALITY, 75]
+                    )
+                    if success:
+                        feed.publishCamera(
+                            jpeg.tobytes(),
+                            data.get("detections"),
+                            data["timestamp"]
+                        )
+                except Exception as e:
+                    print(f"[WEB] 영상 전송 오류: {e}")
+                if not data["valid"]:
                     stop_ev.wait(0.05)
-
             except Exception as e:
-                # 오류 원인 출력
                 print(f"[RGB 오류 원인] {type(e).__name__}: {e}")
+
                 hub.invalidate(
                     "vision",
                     f"AI 카메라 오류: {e}"
@@ -233,7 +254,7 @@ def vision_thread(hub: SensorHub, camera: RGBCamera) -> None:
                     camera.close()
                 except Exception:
                     pass
-
+                
                 stop_ev.wait(RETRY_SEC)
     finally:
         try:
@@ -435,15 +456,20 @@ def main() -> None:
         # --------------------------------------------------------------
         # 9. 센서 스레드 실행
         # --------------------------------------------------------------
+        # 관제 데이터 공유 객체 생성
+        feed = DashboardFeed(board, cfg)
+
+        # 열화상 스레드
         thermal_worker = threading.Thread(
             target=thermal_thread,
             args=(hub, thermal_cam),
             daemon=True
         )
 
+        # AI 카메라 스레드
         vision_worker = threading.Thread(
             target=vision_thread,
-            args=(hub, rgb_cam),
+            args=(hub, rgb_cam, feed),
             daemon=True
         )
 
@@ -453,8 +479,12 @@ def main() -> None:
         vision_worker.start()
         threads.append(vision_worker)
 
-        feed = DashboardFeed(board, cfg)
-        web = startDashboard(feed, cfg["web"]["host"], cfg["web"]["port"])
+        # 웹 서버 실행
+        web = startDashboard(
+            feed,
+            cfg["web"]["host"],
+            cfg["web"]["port"]
+        )
 
         next_tick = time.monotonic()
 
@@ -581,7 +611,7 @@ def main() -> None:
             else:
                 gas_status = str(gas)
 
-            print(
+            log_message = (
                 f"[MAIN] "
                 f"단계={STAGE_NAMES[int(decision.level)]} | "
                 f"작업자={frame.workers if vision_valid else 'UNKNOWN'} | "
@@ -592,6 +622,13 @@ def main() -> None:
                 f"THERMAL={'OK' if thermal_valid else 'ERROR'} | "
                 f"HW={hw.state}"
             )
+
+            # 터미널 출력
+            print(log_message)
+
+            # 웹으로 로그 전달
+            if web is not None:
+                feed.publishLog(log_message)
 
             # ----------------------------------------------------------
             # 19. DB 저장 (전체 단계 변경 시에만)

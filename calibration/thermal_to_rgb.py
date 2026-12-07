@@ -8,10 +8,12 @@
 좌표 약속
   - 열화상: 칸 (x, y)의 "중심"이 정수 (x, y). x 0~31, y 0~23.
             config.yaml thermal.flip_horizontal이 true면 센서 배열을 좌우로 뒤집은 뒤의 좌표
-            (파이카메라 화면과 같은 방향). config.yaml battery_zones와 같은 좌표.
+            (파이카메라 화면과 같은 방향).
             열화상을 읽는 코드(input/thermal_camera.py 포함)는 모두 이 설정대로 뒤집어야 한다.
   - 일반 카메라: 픽셀 (x, y). 해상도는 config.yaml rgb.width / rgb.height.
     해상도가 바뀌면 픽셀 좌표가 달라지므로 다시 보정해야 한다.
+  - 배터리 영역: 일반 카메라 픽셀 점 4개 (보정 웹 3번 탭에서 클릭, 이 파일의 battery_zones).
+    온도는 "칸 중심이 영역 안에 들어가는 열화상 칸"들의 최고값으로 잰다 (cellsInZone).
   - 호모그래피는 평면 하나(바닥·배터리 윗면 높이)에서만 정확하다. 높이가 다른 물체
     (촛불 불꽃 등)는 오차가 생기므로, 겹침 판단 때 calibration.overlap_margin_px로 여유를 둔다.
 
@@ -21,7 +23,8 @@
     if conv is None:
         ...  # 보정 파일이 없거나 해상도가 다름 → 불 박스 ↔ ROI 겹침 판단 불가 (고장으로 기록)
     rx, ry = conv.toRgb(10, 5)
-    zone_px = conv.pointsToRgb([[4, 6], [10, 6], [10, 12], [4, 12]])   # (4, 2) 배열
+    for zone in conv.battery_zones:                        # 배터리 영역 (일반 카메라 픽셀)
+        t_max = conv.zoneMaxTemp(thermal_frame, zone.id)   # 영역 안 열화상 칸의 최고 ℃, 못 재면 None
 """
 import json
 import math
@@ -34,6 +37,7 @@ import numpy as np
 
 THERMAL_SIZE = (32, 24)    # MLX90640 해상도 (가로, 세로) — 센서 사양
 MIN_PAIRS = 4              # 호모그래피 계산에 필요한 최소 점 짝 수 (수학적 최소값)
+ZONE_CORNERS = 4           # 배터리 영역 = 점 4개 (REQ-014)
 
 
 # ---------------------------------------------------------------------
@@ -122,6 +126,69 @@ class PointPair:
     rgb: Tuple[float, float]       # 일반 카메라 픽셀 좌표
 
 
+@dataclass
+class BatteryZone:
+    """배터리 자리 1개 = 일반 카메라 픽셀 점 4개 (왼쪽 위부터 화면 기준 시계 방향)"""
+    id: int
+    corners: List[Tuple[float, float]]
+
+
+# ---------------------------------------------------------------------
+# 배터리 영역 → 열화상 칸
+# ---------------------------------------------------------------------
+def sortCorners(points) -> List[Tuple[float, float]]:
+    """점들을 왼쪽 위부터 시계 방향으로 정렬. 아무 순서로 클릭해도 꼬이지 않은 사각형이 되게"""
+    pts = np.asarray(points, np.float64).reshape(-1, 2)
+    c = pts.mean(axis=0)
+    # 화면은 y가 아래로 커지므로 각도가 커지는 방향 = 시계 방향
+    pts = pts[np.argsort(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))]
+    pts = np.roll(pts, -int(np.argmin(pts.sum(axis=1))), axis=0)   # x + y가 가장 작은 점 = 왼쪽 위
+    return [(round(float(x), 1), round(float(y), 1)) for x, y in pts]
+
+
+def pointsInPolygon(points, polygon) -> np.ndarray:
+    """점마다 다각형 안에 있는지 (True/False 배열). NaN 점은 False"""
+    pts = np.asarray(points, np.float64).reshape(-1, 2)
+    poly = np.asarray(polygon, np.float64).reshape(-1, 2)
+    x, y = pts[:, 0], pts[:, 1]
+    inside = np.zeros(len(pts), bool)
+    for (x1, y1), (x2, y2) in zip(poly, np.roll(poly, -1, axis=0)):
+        crosses = (y1 > y) != (y2 > y)          # 이 변이 점의 가로줄을 지나는지
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x_cross = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+        inside ^= crosses & (x < x_cross)
+    return inside
+
+
+def cellsInZone(matrix, corners) -> np.ndarray:
+    """배터리 영역(카메라 픽셀) 안에 칸 중심이 들어가는 열화상 칸 (x, y) 목록 — (N, 2) 정수 배열.
+
+    영역이 작아 중심이 들어가는 칸이 없으면 영역 가운데에 가장 가까운 칸 1개.
+    영역 가운데가 열화상 시야 밖이면 빈 배열 (그 배터리 온도는 잴 수 없음).
+    """
+    tw, th = THERMAL_SIZE
+    xs, ys = np.meshgrid(np.arange(tw), np.arange(th))
+    cells = np.column_stack([xs.ravel(), ys.ravel()])
+    centers = transformPoints(matrix, cells)
+    inside = pointsInPolygon(centers, corners)
+    if inside.any():
+        return cells[inside]
+    middle = np.asarray(corners, np.float64).reshape(-1, 2).mean(axis=0)
+    view = transformPoints(matrix, [[-0.5, -0.5], [tw - 0.5, -0.5], [tw - 0.5, th - 0.5], [-0.5, th - 0.5]])
+    if not np.all(np.isfinite(view)) or not pointsInPolygon([middle], view)[0]:
+        return np.zeros((0, 2), int)
+    dist = np.linalg.norm(centers - middle, axis=1)
+    dist[~np.all(np.isfinite(centers), axis=1)] = np.inf
+    return cells[[int(np.argmin(dist))]]
+
+
+def maxTempInCells(thermal, cells) -> Optional[float]:
+    """열화상 프레임(24x32 ℃)에서 칸들의 최고 온도. 프레임이나 칸이 없으면 None"""
+    if thermal is None or len(cells) == 0:
+        return None
+    return float(np.max(np.asarray(thermal)[cells[:, 1], cells[:, 0]]))
+
+
 # ---------------------------------------------------------------------
 # 보정 데이터 (JSON 파일 한 개)
 # ---------------------------------------------------------------------
@@ -132,6 +199,7 @@ class CalibrationData:
     adjust: Adjust = field(default_factory=Adjust)
     created: Optional[float] = None          # 저장한 시각 (time.time())
     base_matrix: Optional[np.ndarray] = None  # 점 짝으로 계산한 행렬. 4쌍 미만·계산 실패면 None
+    battery_zones: List[BatteryZone] = field(default_factory=list)   # 일반 카메라 픽셀 좌표
 
     def recompute(self) -> Optional[str]:
         """점 짝으로 base_matrix를 다시 계산. 문제가 있으면 그 설명을 돌려줌"""
@@ -167,6 +235,8 @@ class CalibrationData:
             "adjust": asdict(self.adjust),
             "base_matrix": None if self.base_matrix is None else self.base_matrix.tolist(),
             "matrix": self.matrix().tolist(),   # 다른 코드는 이 값만 읽으면 됨
+            "battery_zones": [{"id": z.id, "corners": [list(c) for c in z.corners]}
+                              for z in self.battery_zones],
         }
 
     @classmethod
@@ -176,6 +246,8 @@ class CalibrationData:
             pairs=[PointPair(tuple(p["thermal"]), tuple(p["rgb"])) for p in d.get("pairs", [])],
             adjust=Adjust(**d.get("adjust", {})),
             created=d.get("created"),
+            battery_zones=[BatteryZone(int(z["id"]), [tuple(c) for c in z["corners"]])
+                           for z in d.get("battery_zones", [])],
         )
         data.recompute()
         if data.base_matrix is None and d.get("base_matrix") is not None:
@@ -209,10 +281,13 @@ def loadCalibration(path: str) -> Optional[CalibrationData]:
 # 본 프로그램용
 # ---------------------------------------------------------------------
 class ThermalToRgb:
-    """열화상 칸 좌표 → 일반 카메라 픽셀 좌표"""
+    """열화상 칸 좌표 → 일반 카메라 픽셀 좌표, 배터리 영역별 온도"""
 
-    def __init__(self, matrix):
+    def __init__(self, matrix, battery_zones: Optional[List[BatteryZone]] = None):
         self.matrix = np.asarray(matrix, np.float64)
+        self.battery_zones: List[BatteryZone] = list(battery_zones or [])
+        # 영역마다 온도를 잴 열화상 칸은 행렬이 같으면 변하지 않으므로 처음 한 번만 계산
+        self._cells = {z.id: cellsInZone(self.matrix, z.corners) for z in self.battery_zones}
 
     def toRgb(self, x: float, y: float) -> Tuple[float, float]:
         rx, ry = transformPoints(self.matrix, [[x, y]])[0]
@@ -220,6 +295,14 @@ class ThermalToRgb:
 
     def pointsToRgb(self, points) -> np.ndarray:
         return transformPoints(self.matrix, points)
+
+    def zoneCells(self, zone_id: int) -> np.ndarray:
+        """그 배터리 영역의 온도를 재는 열화상 칸 (x, y) 목록. 시야 밖이면 빈 배열"""
+        return self._cells.get(zone_id, np.zeros((0, 2), int))
+
+    def zoneMaxTemp(self, thermal, zone_id: int) -> Optional[float]:
+        """열화상 프레임(24x32 ℃)에서 그 배터리 영역의 최고 온도. 못 재면 None"""
+        return maxTempInCells(thermal, self.zoneCells(zone_id))
 
     @classmethod
     def load(cls, path: str, rgb_size: Optional[Sequence[int]] = None) -> Optional["ThermalToRgb"]:
@@ -235,4 +318,6 @@ class ThermalToRgb:
         if rgb_size is not None and tuple(data.rgb_size) != tuple(rgb_size):
             print(f"[보정] {data.rgb_size} 해상도로 만든 보정입니다. 지금 해상도 {tuple(rgb_size)}로 다시 보정하세요")
             return None
-        return cls(data.matrix())
+        if not data.battery_zones:
+            print("[보정] 배터리 영역이 없습니다 (보정 웹 3번 탭에서 지정)")
+        return cls(data.matrix(), data.battery_zones)

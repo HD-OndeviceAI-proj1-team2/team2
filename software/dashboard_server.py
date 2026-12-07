@@ -55,17 +55,25 @@ class DashboardFeed:
                     return jpeg
         return None
 
-    def capture(self, frame, faults, hw, conv, engine_cfg, decision, now, *, speaker=None):
+    def capture(self, frame, faults, hw, conv, engine_cfg, decision, now, *,
+                speaker=None, gas_warmed_up=None, gas_remaining=None):
         """board.publish 직후 호출. 실패해도 다음 판단·출력 회차를 방해하지 않는다."""
         try:
-            self._capture(frame, faults, hw, conv, engine_cfg, decision, now, speaker)
+            self._capture(frame, faults, hw, conv, engine_cfg, decision, now,
+                          speaker, gas_warmed_up, gas_remaining)
         except Exception:
             logging.exception("관제 스냅샷 수집 실패")
 
-    def _capture(self, frame, faults, hw, conv, engine_cfg, decision, now, speaker):
+    def _capture(self, frame, faults, hw, conv, engine_cfg, decision, now,
+                 speaker, gas_warmed_up, gas_remaining):
         status = self.board.status().copy()
         thermal_ok = faults["thermal"] is None
-        sensors = {**faults, "gas": None if status["gas"] is not None else "ADC 읽기 실패"}
+        sensors = dict(faults)
+        # 예열은 고장이 아니다. 실제 ADC 오류는 예열 중에도 그대로 표시한다.
+        if gas_warmed_up is not False and status["gas"] is None and not sensors.get("gas"):
+            sensors["gas"] = "ADC 읽기 실패"
+        status["gas_warming"] = gas_warmed_up is False
+        status["gas_remaining"] = gas_remaining
         temperatures = {}
         for battery in frame.batteries:
             value = conv.zoneMaxTemp(frame.temps, battery.battery_id) if thermal_ok else None
@@ -84,6 +92,24 @@ class DashboardFeed:
             remaining_sec=(max(0, math.ceil(min(timers) + engine_cfg.WARN_TRACK_SEC - now))
                            if status["level"] == "WARN" and timers else None),
         )
+        # 표시용 원인만 세분화한다. 실제 판단/제어 명령의 causes는 유지한다.
+        # reason은 최초 대피 이유이며, 문자열 분류는 현재 엔진 표현에 한정된다.
+        display_causes = set(status["causes"])
+        if status["level"] == "DANGER" and "temp" in display_causes:
+            danger_rois = [r for r in status["rois"] if r["level"] == "DANGER"]
+            if danger_rois:
+                display_causes.discard("temp")
+                for roi in danger_rois:
+                    reason = roi.get("reason") or ""
+                    if reason.startswith("불 감지"):
+                        display_causes.add("fire")
+                    elif "초 후에도" in reason:
+                        display_causes.add("timeout")
+                    else:
+                        display_causes.add("temp")
+        status["display_causes"] = [
+            cause for cause in ("temp", "gas", "fire", "timeout") if cause in display_causes
+        ] + sorted(display_causes - {"temp", "gas", "fire", "timeout"})
         if not thermal_ok:
             status.update(rois=None, temp_level=None)
         if status["gas"] is None:
@@ -99,7 +125,7 @@ class DashboardFeed:
         if previous_level and status["level"] and previous_level != status["level"]:
             new_events.append({"time": status["updated"], "type": "level",
                                "previous": previous_level, "level": status["level"],
-                               "causes": status["causes"], "gas": status["gas"],
+                               "causes": status["display_causes"], "gas": status["gas"],
                                "workers": status["workers"], "temperatures": temperatures})
         for name, reason in sensors.items():
             # 초 수가 붙는 오류 문구는 최초 한 번만 기록한다.
@@ -108,6 +134,16 @@ class DashboardFeed:
             if name not in self._faults or (reason is None) != (self._faults[name] is None):
                 new_events.append({"time": status["updated"], "type": "sensor", "sensor": name,
                                    "message": reason or "수신 복구"})
+        device_names = {"fan": "환풍기", "pump": "워터펌프", "buzzer": "부저"}
+        previous_devices = self._status.get("devices", {})
+        for name, label in device_names.items():
+            previous = previous_devices.get(name)
+            current = status["devices"].get(name)
+            if isinstance(previous, bool) and isinstance(current, bool) and current != previous:
+                new_events.append({
+                    "time": status["updated"], "type": "device",
+                    "message": f"{label} {'작동' if current else '정지'}"
+                })
         self._faults = sensors
         with self._lock:
             self._history.extend(new_events)

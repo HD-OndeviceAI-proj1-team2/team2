@@ -208,19 +208,36 @@ def thermal_thread(hub: SensorHub, camera: ThermalCamera) -> None:
         print("[THERMAL] 스레드 종료")
 
 
-def vision_thread(hub: SensorHub, camera: RGBCamera) -> None:
-    """AI 카메라의 작업자 수·불 목록을 계속 읽어 hub에 넣음"""
+def vision_thread(hub: SensorHub, camera: RGBCamera, feed: DashboardFeed) -> None:
+    """카메라를 한 번 읽고 판단부와 관제부에 전달."""
+    last_web_frame = float("-inf")
+    web_interval = max(0.2, float(feed.interval))
     try:
         while not stop_ev.is_set():
             try:
                 camera.open()
-                data = camera.get_vision_data()
+                data = camera.read()
 
-                if data is not None:
-                    workers, fires = data
-                    hub.set_vision(workers, fires)
+                # 기존 판단 로직과 유효성 처리 유지
+                if data["valid"]:
+                    hub.set_vision(data["workers"], data["fires"])
                 else:
                     stop_ev.wait(0.05)
+
+                # 관제용 JPEG 변환은 웹 갱신 주기에 맞춰 제한한다.
+                # 영상 처리 오류가 카메라 고장으로 전파되지 않도록 분리한다.
+                now = time.monotonic()
+                if now - last_web_frame >= web_interval:
+                    last_web_frame = now
+                    try:
+                        import cv2
+                        ok, jpeg = cv2.imencode(".jpg", data["frame"])
+                        if ok:
+                            feed.publishCamera(
+                                jpeg.tobytes(), data.get("detections"), data["timestamp"]
+                            )
+                    except Exception as e:
+                        print(f"[관제 영상 오류] {e}")
 
             except Exception as e:
                 # 오류 원인 출력
@@ -437,6 +454,8 @@ def main() -> None:
         # --------------------------------------------------------------
         # 9. 센서 스레드 실행
         # --------------------------------------------------------------
+        feed = DashboardFeed(board, cfg)
+
         thermal_worker = threading.Thread(
             target=thermal_thread,
             args=(hub, thermal_cam),
@@ -445,7 +464,7 @@ def main() -> None:
 
         vision_worker = threading.Thread(
             target=vision_thread,
-            args=(hub, rgb_cam),
+            args=(hub, rgb_cam, feed),
             daemon=True
         )
 
@@ -455,7 +474,6 @@ def main() -> None:
         vision_worker.start()
         threads.append(vision_worker)
 
-        feed = DashboardFeed(board, cfg)
         web = startDashboard(feed, cfg["web"]["host"], cfg["web"]["port"])
 
         next_tick = time.monotonic()
@@ -618,7 +636,11 @@ def main() -> None:
             )
 
             if web is not None:
-                feed.capture(frame, faults, hw, conv, engine.cfg, decision, now)
+                feed.capture(
+                    frame, faults, hw, conv, engine.cfg, decision, now,
+                    gas_warmed_up=gas_warmed_up,
+                    gas_remaining=gas_remaining,
+                )
 
             # ----------------------------------------------------------
             # 21. 다음 판단 주기까지 대기

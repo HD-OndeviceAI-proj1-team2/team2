@@ -111,7 +111,10 @@ function renderState(s) {
   metric("temp", measured.length ? Math.max(...measured).toFixed(1) : null, "℃", s.temp_level);
   metric("gas", finite(s.gas) ? String(s.gas) : null, "ADC", s.gas_level);
   el("tempLimits").textContent = s.thresholds ? "영역 최고 · 경고 "+s.thresholds[0]+"℃ · 대피 "+s.thresholds[1]+"℃" : "배터리 영역 기준";
-  el("gasLimit").textContent = s.thresholds ? "대피 기준 "+s.thresholds[2]+" ADC" : "대피 기준 미수신";
+  const gasWarming = s.gas_warming && !s.sensors?.gas;
+  el("gasLimit").textContent = gasWarming
+    ? "예열 중" + (finite(s.gas_remaining) ? ` (${Math.ceil(s.gas_remaining)}초)` : "")
+    : s.thresholds ? "대피 기준 "+s.thresholds[2]+" ADC" : "대피 기준 미수신";
   const level = s.level;
   el("level").textContent = levels[level] ?? missing;
   el("stage").dataset.level = level ?? "";
@@ -119,7 +122,7 @@ function renderState(s) {
   const active = {NORMAL:0,CHECK:1,WARN:1,DANGER:2}[level];
   document.querySelectorAll(".lamps i").forEach((lamp,i)=>lamp.classList.toggle("on",i===active));
   // 원인과 색상을 판단 결과에서 읽는다. 온도·가스 수치로 원인을 재판정하지 않는다.
-  const causes = Object.keys(causeNames).filter(key=>s.causes?.includes(key));
+  const causes = Object.keys(causeNames).filter(key=>(s.display_causes ?? s.causes)?.includes(key));
   const showCauses = (level === "WARN" || level === "DANGER") && causes.length > 0;
   el("causeLine").hidden = !showCauses;
   el("causes").replaceChildren(...(showCauses ? causes : []).map(key=>{
@@ -149,9 +152,12 @@ function renderDevices(s) {
     const span = document.createElement("span");
     const known = Object.hasOwn(s.sensors ?? {},id);
     const reason = s.sensors?.[id];
-    const status = !known || reason === "데이터 없음" ? missing : reason ?? "수신";
+    const warming = id === "gas" && s.gas_warming && !reason;
+    const status = warming
+      ? "예열 중" + (finite(s.gas_remaining) ? ` (${Math.ceil(s.gas_remaining)}초)` : "")
+      : !known || reason === "데이터 없음" ? missing : reason ?? "수신";
     span.textContent = name+" · "+status;
-    span.style.setProperty("--dot",status === missing ? "#94a3b8" : reason ? colors.DANGER : colors.NORMAL);
+    span.style.setProperty("--dot",warming ? colors.WARN : status === missing ? "#94a3b8" : reason ? colors.DANGER : colors.NORMAL);
     return span;
   }));
 }

@@ -178,38 +178,27 @@ class SensorHub:
 def thermal_thread(hub: SensorHub, camera: ThermalCamera) -> None:
     """열화상 전체 픽셀 [행][열] (℃)을 계속 읽어 hub에 넣음. 연결이 안 되면 RETRY_SEC마다 다시 시도"""
     try:
-
         while not stop_ev.is_set():
-
             try:
                 camera.open()
                 hub.set_thermal(camera.read())
-
             except ValueError as e:
-
                 hub.set_error(
                     "thermal",
                     f"열화상 읽기 오류: {e}"
                 )
-
                 stop_ev.wait(0.1)
-
             except Exception as e:
-
                 hub.invalidate(
                     "thermal",
                     f"열화상 오류: {e}"
                 )
-
                 try:
                     camera.close()
                 except Exception:
                     pass
-
                 stop_ev.wait(RETRY_SEC)
-
     finally:
-
         try:
             camera.close()
         except Exception as e:
@@ -221,38 +210,29 @@ def thermal_thread(hub: SensorHub, camera: ThermalCamera) -> None:
 def vision_thread(hub: SensorHub, camera: RGBCamera) -> None:
     """AI 카메라의 작업자 수·불 목록을 계속 읽어 hub에 넣음"""
     try:
-
         while not stop_ev.is_set():
-
             try:
-
                 camera.open()
                 data = camera.get_vision_data()
 
                 if data is not None:
-
                     workers, fires = data
                     hub.set_vision(workers, fires)
-
                 else:
                     stop_ev.wait(0.05)
 
             except Exception as e:
-
                 hub.invalidate(
                     "vision",
                     f"AI 카메라 오류: {e}"
                 )
-
                 try:
                     camera.close()
                 except Exception:
                     pass
 
                 stop_ev.wait(RETRY_SEC)
-
     finally:
-
         try:
             camera.close()
         except Exception as e:
@@ -340,12 +320,10 @@ def main() -> None:
     )
 
     if not calib_path.is_file():
-
         raise RuntimeError(
             f"좌표 보정 파일 없음: {calib_path}"
         )
-    
-    
+     
     conv = ThermalToRgb.load(
         str(ROOT_DIR / cfg["calibration"]["file"]),
         rgb_size=rgb_size
@@ -439,7 +417,6 @@ def main() -> None:
         def send_to_hardware(
             cmd: HardwareCommand
         ) -> None:
-
             data = to_hw_dict(cmd)
 
             print(f"[HW] → {data}")
@@ -480,20 +457,15 @@ def main() -> None:
         # 메인 판단 루프
         # ==============================================================
         while not stop_ev.is_set():
-
             now = time.monotonic()
 
             # ----------------------------------------------------------
             # 10. 가스 센서 읽기
             # ----------------------------------------------------------
             gas_error = None
-
             try:
-
                 gas = adc.read(GAS_CHANNEL)
-
             except OSError as e:
-
                 gas = None
                 gas_error = f"가스 센서 오류: {e}"
 
@@ -508,11 +480,8 @@ def main() -> None:
             )
 
             if not gas_warmed_up:
-
                 if gas_elapsed >= gas_warmup_sec:
-
                     gas_warmed_up = True
-
                     print("[GAS] 예열 완료")
 
             # 예열 중에는 판단 엔진에 가스 값 전달하지 않음
@@ -527,7 +496,6 @@ def main() -> None:
             reset = reset_switch.was_pressed()
 
             if reset:
-
                 print(
                     "[리셋 버튼] 눌림 → 대피·CHECK 해제 요청"
                 )
@@ -548,15 +516,10 @@ def main() -> None:
             # 14. 센서 고장 및 복구 로그
             # ----------------------------------------------------------
             for name, why in faults.items():
-
                 if why != prev_faults.get(name, "시작"):
-
                     if why:
-
                         print(f"[고장] {name}: {why}")
-
                     else:
-
                         print(f"[복구] {name} 데이터 정상")
 
             prev_faults = faults
@@ -565,15 +528,10 @@ def main() -> None:
             # 15. 위험 단계 판단
             # ----------------------------------------------------------
             t0 = time.perf_counter()
-
             decision = engine.step(
-
                 frame,
-
                 gas_for_decision,
-
                 now,
-
                 reset_pressed=reset
             )
 
@@ -585,15 +543,10 @@ def main() -> None:
             # 카메라 데이터가 유효하지 않으면 자동 분사 차단
             # 경보 단계 자체는 유지
             if not vision_valid or not thermal_valid:
-
                 hw_command = replace(
-
                     hw_command,
-
                     workers_present=None,
-
                     fire_present=None,
-
                     fire_points=None
                 )
 
@@ -613,17 +566,12 @@ def main() -> None:
             # 18. 실시간 로그
             # ----------------------------------------------------------
             if not gas_warmed_up:
-
                 gas_status = (
                     f"예열 중({gas_remaining:.0f}초)"
                 )
-
             elif gas is None:
-
                 gas_status = "ERROR"
-
             else:
-
                 gas_status = str(gas)
 
             print(
@@ -642,22 +590,14 @@ def main() -> None:
             # 19. DB 저장 (전체 단계 변경 시에만)
             # ----------------------------------------------------------
             if int(decision.level) != prev_level:
-
                 save_level_change(
-
                     prev_level,
-
                     decision,
-
                     frame,
-
                     reset,
-
                     response_ms,
-
                     vision_valid=vision_valid
                 )
-
                 prev_level = int(decision.level)
 
             # ----------------------------------------------------------
@@ -679,118 +619,32 @@ def main() -> None:
                     next_tick - time.monotonic()
                 )
             )
-
     except KeyboardInterrupt:
-
         print("\n[MAIN] 종료 요청")
-
     finally:
-
         # 모든 센서 스레드 종료 요청
         stop_ev.set()
-
         # 하드웨어 종료
         for name, device in (
             ("HW", hw),
             ("SWITCH", reset_switch),
             ("ADC", adc)
         ):
-
             if device is not None:
-
                 try:
-
                     device.close()
-
                 except Exception as e:
-
                     print(f"[{name}] 종료 오류: {e}")
 
         # 카메라 스레드 종료 대기
         for worker in threads:
-
             worker.join(timeout=2.0)
-
             if worker.is_alive():
                 print(
                     f"[종료] {worker.name} 종료 대기 시간 초과"
                 )
 
         print("[MAIN] 종료 처리 완료")
-
-
-
-
-
-
-    
-    """
-    hw = HardwareController()           # 프로그램 시작할 때 한 번만 생성
-    adc = PCF8591(bus_number=I2C_BUS)    # 가스 센서 (input/sensor_config.py의 I2C 버스)
-    reset_switch = Switch(SWITCH_PIN)    # 리셋 버튼 (GPIO16)
-
-    def send_to_hardware(cmd: HardwareCommand) -> None:
-        data = to_hw_dict(cmd)
-        print(f"[HW] → {data}")
-        hw.handle_command(data)
-
-    link = HardwareLink(send_to_hardware)   # 값이 바뀔 때만 send_to_hardware 호출
-
-    # 열화상, AI 카메라의 데이터를 각각 독립적으로 수집
-    threading.Thread(target=thermal_thread, args=(hub, thermal_cam), daemon=True).start()
-    threading.Thread(target=vision_thread, args=(hub, rgb_cam), daemon=True).start()
-
-    prev_level = 0                          # 시작은 정상(0)
-    prev_faults: dict = {}
-    next_tick = time.monotonic()
-    try:
-        while True:
-            now = time.monotonic()
-            try:
-                gas = adc.read(GAS_CHANNEL)  # 0~255
-            except OSError:                  # I2C 통신 실패 → 이번 회차만 가스 값 없음
-                gas = None
-            reset = reset_switch.was_pressed()
-            if reset:
-                print("[리셋 버튼] 눌림 → 대피·CHECK 해제")
-
-            # 센서 고장: 단계는 바꾸지 않고 상태가 바뀔 때만 알림 (REQ-010, ADR-0005)
-            faults = hub.faults(now, fault_sec)
-            for name, why in faults.items():
-                if why != prev_faults.get(name, "시작"):
-                    print(f"[고장] {name}: {why}" if why else f"[복구] {name} 데이터 정상")
-            prev_faults = faults
-
-            frame = hub.snapshot(now, fault_sec)
-            t0 = time.perf_counter()
-            decision = engine.step(frame, gas, now, reset_pressed=reset)
-            link.apply(decision.hardware)   # 판단 결과가 바뀌었으면 하드웨어로 전달
-            response_ms = (time.perf_counter() - t0) * 1000   # 판단 + 하드웨어 전달 시간
-
-            hw.update()                     # 하드웨어 한 단계 진행 (카운트다운, 분사 등)
-
-            if int(decision.level) != prev_level:               # 전체 단계가 바뀌면 DB에 기록
-                save_level_change(prev_level, decision, frame, reset, response_ms)
-                prev_level = int(decision.level)
-
-            board.publish(decision, gas)    # 관제실 로그 출력
-
-            next_tick += tick_sec
-            time.sleep(max(0.0, next_tick - time.monotonic()))
-    except KeyboardInterrupt:
-        print()
-    finally:
-        hw.close()                          # 펌프부터 모든 장치 끄고 핀 반납
-        reset_switch.close()
-        adc.close()
-        for cam in (thermal_cam, rgb_cam):  # 카메라 정리 (실패해도 종료는 계속)
-            try:
-                cam.close()
-            except Exception as e:
-                print(f"[종료] {cam.name} 카메라 닫기 실패: {e}")
-        print("종료 (모든 장치 OFF)")
-        """
-
 
 if __name__ == "__main__":
     main()

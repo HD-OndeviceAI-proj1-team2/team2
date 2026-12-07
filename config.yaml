@@ -78,6 +78,9 @@ rgb:
 vision:
   model_path: models/fire_worker_ncnn_model   # 폴더 이름이 _ncnn_model 로 끝나야 Ultralytics가 NCNN으로 인식
   imx500_model_path: models/fire_worker_imx500.rpk   # IMX500(AI 카메라) 안에서 돌리는 모델 파일 (main.py가 사용)
+  bbox_normalization: null   # 박스를 모델 입력 크기로 나눌지. null = 모델 정보 → 없으면 첫 탐지 결과로 자동 판단
+  bbox_order: null           # "yx" 또는 "xy". null = 위와 같음. Ultralytics 모델은 true / "xy"
+                             # 자동 판단이 틀려 불 박스가 엉뚱한 곳에 나오면 여기에 직접 적기
                              # 확인 필요: 실제 .rpk 파일 이름. models/는 깃에 올리지 않으므로 라즈베리파이에 직접 복사
   imgsz: 640                 # 학습·변환한 크기와 같게
   classes:                   # 모델 클래스 번호 → 이름. 모델의 data.yaml과 반드시 맞출 것 (확인 필요)

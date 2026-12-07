@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>폐배터리 AI 안전 관제 시스템</title>
+  <link rel="stylesheet" href="/dashboard.css"><script defer src="/dashboard.js"></script>
+</head>
+<body><main>
+  <header><h1>폐배터리 AI 안전 관제 시스템</h1><span id="connection" class="indicator">서버 연결 확인 중</span><span id="field" class="indicator">현장 데이터 미수신</span><time id="updated">최근 갱신 미수신</time></header>
+  <div class="layout">
+    <section class="scene panel"><h2>실시간 현장 영상 <small id="live">미수신</small></h2>
+      <div class="viewport">
+        <svg id="scene" preserveAspectRatio="xMidYMid meet" aria-label="RGB 좌표 기준 배터리 영역 및 ROI" role="img">
+          <image id="frame" x="0" y="0"></image><g id="zones"></g><g id="boxes"></g>
+        </svg>
+        <div id="workers">작업자　미수신</div><div id="alert" role="alert" hidden></div>
+        <p id="noFrame">RGB 영상 미수신</p>
+      </div>
+    </section>
+    <div class="sidebar">
+      <section class="panel"><h2>실시간 계측 정보</h2><div class="metrics">
+        <div><div class="metricTitle">최고 온도 <small id="tempLevel">미수신</small></div><strong id="temp">미수신</strong><p id="tempLimits">배터리 영역 기준</p></div>
+        <div><div class="metricTitle">가스 측정값 <small id="gasLevel">미수신</small></div><strong id="gas">미수신</strong><p id="gasLimit">대피 기준 미수신</p></div>
+      </div></section>
+      <section id="stage" class="panel"><h2>현재 상태</h2><div class="stageLine"><strong id="level">미수신</strong><div class="lamps" aria-hidden="true"><i></i><i></i><i></i></div></div>
+        <div id="causeLine" hidden><span>발생 원인</span><div id="causes"></div></div><div id="action" aria-live="polite">미수신</div></section>
+      <section class="panel"><h2>대응 장치 상태</h2><dl class="devices">
+        <div><dt>환풍기</dt><dd id="fan">미수신</dd></div><div><dt>워터펌프</dt><dd id="pump">미수신</dd></div>
+        <div><dt>부저</dt><dd id="buzzer">미수신</dd></div><div><dt>스피커</dt><dd id="speaker">미수신</dd></div>
+      </dl></section>
+      <section class="panel log"><h2>이벤트 로그 <small>최신순 ↓</small></h2><div tabindex="0" class="logScroll"><table><thead><tr><th>시간 (KST)</th><th>유형</th><th>내용</th></tr></thead><tbody id="events"><tr><td colspan="3">미수신</td></tr></tbody></table></div></section>
+    </div>
+  </div>
+  <footer><div id="sensors"><span>RGB 카메라 · 미수신</span><span>열화상 카메라 · 미수신</span><span>가스 센서 · 미수신</span></div><small>TEAM 02 열일 | SAFETY MONITORING SYSTEM</small></footer>
+</main></body></html>

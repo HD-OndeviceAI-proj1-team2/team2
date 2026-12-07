@@ -37,6 +37,7 @@ from input.sensor_config import GAS_CHANNEL, I2C_BUS, SWITCH_PIN
 from input.switch import Switch                    # 리셋 버튼
 from input.thermal_camera import ThermalCamera     # MLX90640 열화상
 from output.output_controller import HardwareController
+from software.dashboard_server import DashboardFeed, startDashboard
 from software import (Battery, Config, ControlRoomBoard, FrameInput,
                       HardwareCommand, HardwareLink, SafetyEngine)
 
@@ -380,6 +381,7 @@ def main() -> None:
     hw = None
     adc = None
     reset_switch = None
+    web = None
 
     threads = []
 
@@ -448,6 +450,9 @@ def main() -> None:
 
         vision_worker.start()
         threads.append(vision_worker)
+
+        feed = DashboardFeed(board, cfg)
+        web = startDashboard(feed, cfg["web"]["host"], cfg["web"]["port"])
 
         next_tick = time.monotonic()
 
@@ -608,6 +613,9 @@ def main() -> None:
                 gas_for_decision
             )
 
+            if web is not None:
+                feed.capture(frame, faults, hw, conv, engine.cfg, decision, now)
+
             # ----------------------------------------------------------
             # 21. 다음 판단 주기까지 대기
             # ----------------------------------------------------------
@@ -643,6 +651,10 @@ def main() -> None:
                 print(
                     f"[종료] {worker.name} 종료 대기 시간 초과"
                 )
+
+        if web is not None:
+            web.shutdown()
+            web.server_close()
 
         print("[MAIN] 종료 처리 완료")
 

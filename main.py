@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from input.coord_unify import thermal_to_rgb      # 열화상 픽셀 → RGB 픽셀 (thermal_to_rgb.npy)
+from calibration.thermal_to_rgb import ThermalToRgb      # 열화상 픽셀 → RGB 픽셀 (thermal_to_rgb.npy)
 from input.pcf8591 import PCF8591                  # 가스 센서 (0~255)
 from input.sensor_config import GAS_CHANNEL, I2C_BUS, SWITCH_PIN
 from input.switch import Switch                    # 리셋 버튼
@@ -37,6 +37,15 @@ except ImportError as e:
 STAGE_NAMES = {0: "NORMAL", 1: "CHECK", 2: "WARNING", 3: "DANGER"}
 
 TICK_SEC = 0.5          # 0.5초 주기로 데이터를 읽고 판단
+
+# 좌표 보정 설정
+ROOT_DIR = Path(__file__).resolve().parent
+
+THERMAL_CALIB_PATH = (
+    ROOT_DIR / "calibration" / "thermal_to_rgb.json"
+)
+
+RGB_SIZE = (640, 480)
 
 
 # ======================================================================
@@ -133,7 +142,21 @@ def to_hw_dict(cmd: HardwareCommand) -> dict:
 
 # ======================================================================
 def main() -> None:
-    engine = SafetyEngine(Config(), thermal_to_rgb)
+    # 열화상 → RGB 좌표 보정 파일 불러오기
+    conv = ThermalToRgb.load(
+        str(THERMAL_CALIB_PATH),
+        rgb_size=RGB_SIZE
+    )
+
+    if conv is None:
+        raise RuntimeError(
+            "열화상 좌표 보정 파일을 불러올 수 없습니다."
+        )
+
+    print("[보정] 열화상 → RGB 좌표 변환 준비 완료")
+
+
+    engine = SafetyEngine(Config(), conv.toRgb)
     hub = SensorHub()
     board = ControlRoomBoard()          # 웹 서버가 board.status(), board.events_since(seq)를 읽음
     hw = HardwareController()           # 프로그램 시작할 때 한 번만 생성

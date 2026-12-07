@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import time
 
-from picamera2 import Picamera2
-from picamera2.devices import IMX500
-
 from input.base import FrameSource
-from software.models import FireObject, Battery
+from software.models import FireObject
 
 
 class RGBCamera(FrameSource):
@@ -40,6 +37,10 @@ class RGBCamera(FrameSource):
 
         if self.isOpened():
             return
+
+        # 라즈베리파이 전용 라이브러리는 여기서 import (노트북에서도 이 파일을 import할 수 있게)
+        from picamera2 import Picamera2
+        from picamera2.devices import IMX500
 
         self.imx500 = IMX500(self.model_path)
 

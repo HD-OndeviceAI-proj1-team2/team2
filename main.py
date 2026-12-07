@@ -25,6 +25,7 @@ from input.switch import Switch                    # 리셋 버튼
 from output.output_controller import HardwareController
 from software import (Battery, Config, ControlRoomBoard, FireObject, FrameInput,
                       HardwareCommand, HardwareLink, SafetyEngine)
+from input.rgb_camera import RGBCamera
 
 # DB: ~/safety_db/database.py의 save_event (기록용. 없으면 저장 없이 실행)
 sys.path.insert(0, str(Path.home() / "safety_db"))

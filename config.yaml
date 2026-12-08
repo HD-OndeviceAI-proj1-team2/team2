@@ -73,7 +73,7 @@ rgb:
   device: 0                  # opencv일 때 카메라 번호
   width: 640
   height: 480
-  fps: 10
+  fps: 8
 
 vision:
   model_path: models/fire_worker_ncnn_model   # 폴더 이름이 _ncnn_model 로 끝나야 Ultralytics가 NCNN으로 인식
@@ -185,7 +185,7 @@ reset_button:
 web:
   host: 192.168.20.47              # 같은 네트워크의 다른 기기(노트북)에서 접속 가능하게
   port: 8080                 # 노트북 주소창: http://<라즈베리파이 IP>:8080
-  report_sec: 0.5            # [WEB_REPORT_SEC] 화면이 상태를 다시 읽어 오는 주기 (결정 필요)
+  report_sec: 0.25            # [WEB_REPORT_SEC] 화면이 상태를 다시 읽어 오는 주기 (결정 필요)
 
 
 # ---------------------------------------------------------------------

@@ -148,12 +148,17 @@ class HardwareController:
             # 주의
             elif level == 1:
                 self.led.blink("yellow")
+                if c.get("worker_in_roi"):
+                    self.buzzer.beep("urgent")
+                else:
+                    self.buzzer.off()
                 self._go("대기", "CHECK → 노란 LED 깜빡임")
                 self._announce("check")
 
             # 경보
             elif level == 2:
                 self.led.on("yellow")
+                self.buzzer.beep("urgent" if c.get("worker_in_roi") else "fast")
                 self._go("대기", "WARN → 노란 LED ON")
                 self._announce("warn")
 
@@ -174,18 +179,6 @@ class HardwareController:
             self.spray_notice_done = False
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
             self._announce("danger")
-
-        # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
-        """
-        if c.get("workers_present") is not False:
-            self.fire_since = None
-            if self.state in ("카운트다운", "분사중"):
-                self.pump.off()
-                self._after_spray("작업자 있음 → 분사 중지 (작업자 인터록)")
-            self._home()
-            self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
-            return
-        """
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
         point = self._pick(c["fire_points"]) if fire else None

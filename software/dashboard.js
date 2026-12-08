@@ -72,10 +72,10 @@ function renderAim(aim) {
       stroke:"var(--aim)", "stroke-width":2.5, "stroke-dasharray":"8 5"}));
   }
   if (pump) {
-    // 기호는 물방울 이모지. 오른쪽 끝에 가까워도 잘리지 않게 이름은 기호 왼쪽에 붙임
-    const name = caption(pump[0] - 10, pump[1] + 3, "서보펌프", "var(--blue)");
-    name.setAttribute("text-anchor", "end");
-    parts.push(shape("text", {x:pump[0], y:pump[1], "font-size":16, "text-anchor":"middle",
+    // 기호는 물방울 이모지, 이름은 기호 바로 위 가운데
+    const name = caption(pump[0], pump[1] - 8, "서보펌프", "var(--blue)");
+    name.setAttribute("text-anchor", "middle");
+    parts.push(shape("text", {x:pump[0], y:pump[1], "font-size":12, "text-anchor":"middle",
       "dominant-baseline":"central"}, "💧"), name);
   }
   if (target) {

@@ -23,9 +23,10 @@ function shape(tag, attrs, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+const LABEL_SIZE = 8;   // 현장 영상 위 글씨 크기 (영상 좌표 기준. 예전 13의 약 60%)
 function caption(x, y, text, color) {
-  return shape("text", {x, y, fill:color, "font-size":13, "font-weight":"bold",
-    stroke:"#0b111a", "stroke-width":3, "paint-order":"stroke"}, text);
+  return shape("text", {x, y, fill:color, "font-size":LABEL_SIZE, "font-weight":"bold",
+    stroke:"#0b111a", "stroke-width":2, "paint-order":"stroke"}, text);
 }
 function renderMap(s, size) {
   const [w,h] = size;
@@ -45,7 +46,7 @@ function renderMap(s, size) {
       ? {points:corners.map(p=>p.join(",")).join(" "), fill:color, "fill-opacity":0.18,
          stroke:color, "stroke-width":3, class:"needCheck"}
       : {points:corners.map(p=>p.join(",")).join(" "), fill:"none", stroke:color, "stroke-dasharray":"6 4"});
-    shapes.push(outline, caption(corners[0][0],Math.max(15,corners[0][1]-4),label,color));
+    shapes.push(outline, caption(corners[0][0],Math.max(LABEL_SIZE+2,corners[0][1]-3),label,color));
   }
   renderBatteryCheck(checks);
   for (const r of s.rois ?? []) {
@@ -54,8 +55,10 @@ function renderMap(s, size) {
     const circle = shape("circle", {cx:x,cy:y,r:r.radius,fill:color,"fill-opacity":0.09,
       stroke:color,"stroke-dasharray":"5 3"});
     circle.append(shape("title",{},[label,levels[r.level],r.reason].filter(Boolean).join(" · ")));
-    shapes.push(circle, caption(x,Math.max(15,y-r.radius),label,color));
+    shapes.push(circle, caption(x,Math.max(LABEL_SIZE+2,y-r.radius),label,color));
   }
+  // 0.25초마다 새로 그리므로, 디졸브가 매번 처음부터 시작하지 않게 페이지 시계 기준으로 이어서 재생
+  el("zones").style.setProperty("--phase", (performance.now()/1000).toFixed(2));
   el("zones").replaceChildren(...shapes);
 }
 
@@ -70,7 +73,7 @@ function renderAim(aim) {
   }
   if (pump) {
     parts.push(shape("circle", {cx:pump[0], cy:pump[1], r:9, fill:"var(--blue)", stroke:"#0b111a", "stroke-width":2}),
-      caption(pump[0] - 26, pump[1] + 26, "서보펌프", "var(--blue)"));
+      caption(pump[0] - 16, pump[1] + 19, "서보펌프", "var(--blue)"));
   }
   if (target) {
     const [x,y] = target;
@@ -165,7 +168,7 @@ async function renderCamera(camera) {
         const [x,y,right,bottom] = d.bbox;
         const color = d.class === "fire" ? "var(--red)" : "var(--worker-color)";
         return [shape("rect",{x,y,width:right-x,height:bottom-y,fill:"none",stroke:color}),
-          caption(x,Math.max(15,y-3),d.class === "fire" ? "Fire" : "Worker",color)];
+          caption(x,Math.max(LABEL_SIZE+2,y-3),d.class === "fire" ? "Fire" : "Worker",color)];
       });
       el("boxes").replaceChildren(...boxes);
       el("live").textContent = "● LIVE";

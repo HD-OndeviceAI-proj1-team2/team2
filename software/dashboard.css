@@ -30,20 +30,21 @@ h2 small,.metricTitle small { color:var(--muted); font-size:.8em }
 #batteryCheck { position:absolute; right:12px; bottom:12px; border-radius:4px; padding:.45em .75em; font-weight:bold;
   color:#0b111a; background:var(--accent,var(--yellow)) }
 /* 확인이 필요한 배터리 영역: 서서히 밝아졌다 어두워짐 (디졸브). 끊기는 깜빡임보다 눈이 덜 피로함 */
-#zones .needCheck { animation:dissolve 1.6s ease-in-out infinite alternate }
+#zones .needCheck { animation:dissolve 1.6s ease-in-out infinite alternate; animation-delay:calc(var(--phase,0) * -1s) }
 @keyframes dissolve { from { opacity:1 } to { opacity:.15 } }
 @media(prefers-reduced-motion:reduce) { #zones .needCheck { animation:none } }
 .viewport:has(#zones:empty) #noFrame { bottom:50%; left:50%; transform:translate(-50%,50%); background:transparent }
 .sidebar { display:grid; gap:clamp(8px,.85vw,16px); grid-template-rows:auto auto auto minmax(0,1fr) auto; min-height:0 }
 /* 계측·현재 상태 박스는 시안대로 10% 작게 (글자·여백은 em, 큰 숫자·램프는 아래 clamp 값에 반영) */
-#measure,#stage { font-size:.9em }
+#stage { font-size:.9em }
+#measure { font-size:.675em }   /* 실시간 계측 정보: 위 10%에서 다시 75%로 */
 .sidebar .panel { padding:.65em .8em }
 .sidebar h2 { margin-bottom:.36em }
 .metrics,.devices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45em }
 .metrics>div { padding:.6em .7em; background:var(--inset); border:1px solid var(--accent,var(--gray)); border-radius:4px }
 .metricTitle,.metrics p { color:var(--muted) }
 .metricTitle small,.metrics strong { color:var(--accent,var(--gray)) }
-.metrics strong { display:block; font-size:clamp(27px,2.93vw,61px); margin:.17em 0; line-height:1.05 }
+.metrics strong { display:block; font-size:clamp(20px,2.2vw,46px); margin:.17em 0; line-height:1.05 }
 .metrics strong small { font-size:.38em }
 .metrics p { font-size:.78em; margin:0 }
 #stage { --accent:var(--gray); border:2px solid var(--accent) }
@@ -61,7 +62,7 @@ h2 small,.metricTitle small { color:var(--muted); font-size:.8em }
 #stage[data-level=DANGER] #action { background:#b90000; color:#fff }
 .devices { margin:0; font-size:.92em }
 /* 관리자 확인 · 배터리 상태 */
-#batteryPanel { --accent:var(--gray); border:2px solid var(--accent) }
+#batteryPanel { --accent:var(--gray) }   /* 박스 테두리는 다른 패널과 같게, --accent는 건수 표시에만 씀 */
 #checkCount { font-size:.8em; padding:.15em .6em; border-radius:3px; background:var(--accent); color:#0b111a }
 .bList { display:grid; gap:.35em }
 .bList .empty { margin:0; color:var(--muted); font-size:.9em }

@@ -45,6 +45,7 @@ from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
 
 COUNTDOWN_SEC = 12           # 첫 분사: 분사 안내 방송이 '시작'된 뒤 분사까지 (방송 11초 + 여유 1초)
 RESPRAY_WAIT_SEC = 0         # 같은 대피 중 두 번째 분사부터: 조준 뒤 분사까지 (안내 방송 없음)
+FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
 PUMP_MAX_SEC = 8.0           # 안전장치: 한 번 분사의 최대 시간 (초). 지나면 불이 있어도 펌프가 저절로 꺼짐
 SPRAY_MAX_COUNT = 3          # 안전장치: 대피 한 번(리셋 전까지)에 분사할 수 있는 최대 횟수 (가정값, 결정 필요)
 HOME_ANGLE = 0               # 평상시 서보 각도 (도)
@@ -275,7 +276,8 @@ class HardwareController:
     def close(self):
         """프로그램을 끝낼 때 부름. 모든 장치를 끄고 핀을 반납합니다. (펌프가 가장 먼저)"""
         for name, device in (("워터펌프", self.pump), ("서보", self.servo), ("LED", self.led),
-                             ("부저", self.buzzer), ("환풍기", self.fan)):
+                             ("부저", self.buzzer), ("환풍기", self.fan)) + (
+                             (("스피커", self.speaker),) if self.speaker else ()):
             try:
                 device.close()
             except Exception as e:

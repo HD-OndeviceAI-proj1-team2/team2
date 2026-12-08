@@ -14,7 +14,8 @@ const dateKst = new Intl.DateTimeFormat("ko-KR", {
 });
 const finite = Number.isFinite;
 const tempText = t => finite(t) ? t.toFixed(1) + "℃" : missing;
-const batteryName = id => "B-" + String(id).padStart(2, "0");
+const batteryName = id => "배터리 " + String(id).padStart(2, "0");   // 배터리 01, 배터리 02 ...
+const checkLevels = {CHECK:1, WARN:1, DANGER:1};   // 배터리가 이 단계의 ROI와 겹치면 '확인 필요' 표시
 const svgNS = "http://www.w3.org/2000/svg";
 function shape(tag, attrs, text) {
   const node = document.createElementNS(svgNS, tag);
@@ -22,37 +23,129 @@ function shape(tag, attrs, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+const LABEL_SIZE = 8;   // 현장 영상 위 글씨 크기 (영상 좌표 기준. 예전 13의 약 60%)
 function caption(x, y, text, color) {
-  return shape("text", {x, y, fill:color, "font-size":13, "font-weight":"bold",
-    stroke:"#0b111a", "stroke-width":3, "paint-order":"stroke"}, text);
+  return shape("text", {x, y, fill:color, "font-size":LABEL_SIZE, "font-weight":"bold",
+    stroke:"#0b111a", "stroke-width":2, "paint-order":"stroke"}, text);
 }
 function renderMap(s, size) {
   const [w,h] = size;
   el("scene").setAttribute("viewBox", [0,0,w,h].join(" "));
   el("frame").setAttribute("width",w);
   el("frame").setAttribute("height",h);
-  const shapes = [];
+  const shapes = [], checks = [];
   for (const [id,corners] of Object.entries(s.zones ?? {})) {
     if (!corners?.length) continue;
     const level = s.batteries?.[id];
     const color = level === "NORMAL" && !finite(s.temperatures?.[id]) ? "var(--gray)" : colors[level] ?? "var(--gray)";
+    // 판단 엔진이 이 배터리와 겹치는 ROI(주의·경고·대피)를 찾은 경우 = 확인 필요 (software/battery.py battery_levels)
+    const needCheck = level in checkLevels;
+    if (needCheck) checks.push({id, level});
     const label = batteryName(id)
       + " · " + (levels[level] ?? missing)
-      + " · " + tempText(s.temperatures?.[id]);
-
-    const outline = shape("polygon", {points:corners.map(p=>p.join(",")).join(" "), fill:"none",
-      stroke:color, "stroke-dasharray":"6 4"});
-    shapes.push(outline, caption(corners[0][0],Math.max(15,corners[0][1]-4),label,color));
+      + " · " + tempText(s.temperatures?.[id])
+      + (needCheck ? " · 확인 필요" : "");
+    const outline = shape("polygon", needCheck
+      ? {points:corners.map(p=>p.join(",")).join(" "), fill:color, "fill-opacity":0.18,
+         stroke:color, "stroke-width":2, "stroke-opacity":0.8, class:"needCheck"}
+      : {points:corners.map(p=>p.join(",")).join(" "), fill:"none", stroke:color, "stroke-opacity":0.55, "stroke-dasharray":"6 4"});
+    shapes.push(outline, caption(corners[0][0],Math.max(LABEL_SIZE+2,corners[0][1]-3),label,color));
   }
+  renderBatteryCheck(checks);
   for (const r of s.rois ?? []) {
     const [x,y] = r.center, color = colors[r.level] ?? "var(--gray)";
     const label = r.roi_id + " " + tempText(r.temp);
     const circle = shape("circle", {cx:x,cy:y,r:r.radius,fill:color,"fill-opacity":0.09,
       stroke:color,"stroke-dasharray":"5 3"});
     circle.append(shape("title",{},[label,levels[r.level],r.reason].filter(Boolean).join(" · ")));
-    shapes.push(circle, caption(x,Math.max(15,y-r.radius),label,color));
+    shapes.push(circle, caption(x,Math.max(LABEL_SIZE+2,y-r.radius),label,color));
   }
+  // 0.25초마다 새로 그리므로, 디졸브가 매번 처음부터 시작하지 않게 페이지 시계 기준으로 이어서 재생
+  el("zones").style.setProperty("--phase", (performance.now()/1000).toFixed(2));
   el("zones").replaceChildren(...shapes);
+}
+
+// 현장 영상 위 서보 조준 표시: 펌프(서보) 위치 점, 조준 중이면 펌프 → 불 조준선과 조준점 십자
+// s.aim = {pump:[x,y] 또는 null, target:[x,y] 또는 null} (RGB 픽셀, dashboard_server.py _aimInfo)
+function renderAim(aim) {
+  const parts = [];
+  const pump = aim?.pump, target = aim?.target;
+  if (pump && target) {
+    parts.push(shape("line", {x1:pump[0], y1:pump[1], x2:target[0], y2:target[1],
+      stroke:"var(--aim)", "stroke-width":2.5, "stroke-dasharray":"8 5"}));
+  }
+  if (pump) {
+    // 기호는 물방울 이모지, 이름은 기호 바로 위 가운데
+    const name = caption(pump[0], pump[1] - 8, "서보펌프", "var(--blue)");
+    name.setAttribute("text-anchor", "middle");
+    parts.push(shape("text", {x:pump[0], y:pump[1], "font-size":12, "text-anchor":"middle",
+      "dominant-baseline":"central"}, "💧"), name);
+  }
+  if (target) {
+    const [x,y] = target;
+    parts.push(shape("circle", {cx:x, cy:y, r:10, fill:"none", stroke:"var(--aim)", "stroke-width":2.5}),
+      shape("path", {d:`M${x-15} ${y}H${x+15}M${x} ${y-15}V${y+15}`, stroke:"var(--aim)", "stroke-width":2}));
+  }
+  el("aim").replaceChildren(...parts);
+}
+
+// 관리자 확인 · 배터리 상태 박스: 배터리마다 영역 최고 온도·온도 막대·확인 필요 여부
+const BAR_MAX_TEMP = 100;   // 온도 막대 끝 (℃). 이보다 뜨거우면 막대가 가득 참
+function renderBatteries(s, events) {
+  const ids = Object.keys(s.zones ?? {}).sort((a,b)=>Number(a)-Number(b));
+  const pct = t => Math.min(100, Math.max(0, t / BAR_MAX_TEMP * 100)) + "%";
+  let checks = 0, danger = false;
+  const rows = ids.map(id => {
+    const level = s.batteries?.[id], temp = s.temperatures?.[id];
+    const needCheck = level in checkLevels;      // 지도 위 '확인 필요'와 같은 기준
+    checks += needCheck; danger ||= level === "DANGER";
+    const row = document.createElement("div");
+    row.className = "bRow";
+    row.style.setProperty("--c", needCheck ? colors[level] : finite(temp) ? colors.NORMAL : "var(--gray)");
+    const name = document.createElement("b");
+    name.textContent = batteryName(id);
+    const value = document.createElement("span");
+    value.className = "t";
+    value.textContent = tempText(temp);
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.style.setProperty("--w", finite(temp) ? pct(temp) : "0%");
+    if (finite(s.thresholds?.[0])) bar.style.setProperty("--limit", pct(s.thresholds[0]));
+    bar.append(document.createElement("i"));
+    const tag = document.createElement("span");
+    tag.className = "tag" + (needCheck ? " need" : "");
+    tag.textContent = needCheck ? "확인 필요" : finite(temp) ? "정상" : missing;
+    row.append(name, value, bar, tag);
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = s.zones ? "배터리 영역 미설정 (보정 웹 3번 탭에서 지정)" : missing;
+    rows.push(empty);
+  }
+  el("batteryList").replaceChildren(...rows);
+  const panel = el("batteryPanel");
+  el("checkCount").textContent = !s.zones ? missing : checks ? "확인 필요 " + checks + "건" : "이상 없음";
+  panel.style.setProperty("--accent", danger ? colors.DANGER : checks ? colors.CHECK : s.zones ? colors.NORMAL : "var(--gray)");
+  // 주의·대피는 리셋 버튼으로만 끝남 (REQ-008). 그 단계에 들어간 시각은 이벤트 로그의 단계 변경에서 찾음
+  const level = s.level, admin = el("adminState");
+  if (level === "CHECK" || level === "DANGER") {
+    const since = events?.find(e => e.type === "level" && e.level === level)?.time;
+    admin.textContent = "● 관리자 확인 대기 중" + (finite(since) ? " · " + kst.format(since*1000) + "부터" : "");
+    panel.style.setProperty("--admin", colors[level]);
+  } else {
+    admin.textContent = level === "WARN" ? "● 경고 추적 중" : level === "NORMAL" ? "● 확인할 항목 없음" : missing;
+    panel.style.setProperty("--admin", colors[level] ?? "var(--gray)");
+  }
+}
+
+// 화면 위 안내: "확인 필요 · B-01, B-03". 대피인 배터리가 하나라도 있으면 빨강, 아니면 노랑
+function renderBatteryCheck(checks) {
+  const box = el("batteryCheck");
+  box.hidden = checks.length === 0;
+  box.textContent = box.hidden ? "" : "확인 필요 · " + checks.map(c=>batteryName(c.id)).join(", ");
+  box.style.setProperty("--accent", checks.some(c=>c.level === "DANGER") ? "var(--red)" : "var(--yellow)");
 }
 
 let displayedFrame = null;
@@ -81,7 +174,7 @@ async function renderCamera(camera) {
         const [x,y,right,bottom] = d.bbox;
         const color = d.class === "fire" ? "var(--red)" : "var(--worker-color)";
         return [shape("rect",{x,y,width:right-x,height:bottom-y,fill:"none",stroke:color}),
-          caption(x,Math.max(15,y-3),d.class === "fire" ? "Fire" : "Worker",color)];
+          caption(x,Math.max(LABEL_SIZE+2,y-3),d.class === "fire" ? "Fire" : "Worker",color)];
       });
       el("boxes").replaceChildren(...boxes);
       el("live").textContent = "● LIVE";
@@ -242,6 +335,8 @@ async function poll() {
   }
   renderState(s);
   renderMap(s,payload?.rgb_size ?? [640,480]);
+  renderAim(s.aim);
+  renderBatteries(s,payload?.events);
   renderDevices(s);
   if (payload) renderEvents(payload.events,Boolean(payload.updated));
   await renderCamera(payload?.camera);

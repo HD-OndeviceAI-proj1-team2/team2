@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import numpy as np
+
 from software.outputs import ControlRoomBoard
 
 ASSETS = {
@@ -39,6 +41,8 @@ class DashboardFeed:
         self._faults = {}
         self._history = deque(maxlen=200)
         self._event_seq = 0
+        self._pump_px = False        # 펌프(서보) 화면 위치. False = 아직 계산 안 함 (조준 보정은 실행 중 바뀌지 않음)
+        self._pump_display = cfg["web"].get("pump_display_px")   # 화면 표시용 펌프 위치. 없으면 조준 보정 위치
 
     def publishCamera(self, jpeg: bytes, detections, captured_at: float):
         """영상 담당 연결점. jpeg와 RGB 픽셀 bbox는 같은 프레임, 시각은 monotonic 초."""
@@ -107,6 +111,7 @@ class DashboardFeed:
             thresholds=[engine_cfg.T_WARN, engine_cfg.T_DANGER, engine_cfg.GAS_DANGER],
             remaining_sec=(max(0, math.ceil(min(timers) + engine_cfg.WARN_TRACK_SEC - now))
                            if status["level"] == "WARN" and timers else None),
+            aim=self._aimInfo(hw),
         )
         # 원본 causes는 유지하고 관제 표시용 원인만 세분화한다.
         display_causes = set(status["causes"])
@@ -175,6 +180,29 @@ class DashboardFeed:
             self._history.extend(new_events)
             self._received = time.monotonic()
             self._status = status
+
+    def _aimInfo(self, hw):
+        """관제 화면 조준 표시용 (RGB 픽셀): pump = 펌프(서보 회전축) 화면 위치, target = 지금 조준 중인 불.
+        조준 보정이 없으면 None. target은 카운트다운·분사 중일 때만 (output/output_controller.py 상태 이름)"""
+        aim = getattr(getattr(hw, "servo", None), "aim", None)
+        if aim is None:
+            return None
+        if self._pump_px is False and self._pump_display:
+            # 화면에만 다른 자리에 표시 (실제 조준 계산은 그대로 보정 위치를 씀)
+            self._pump_px = [float(self._pump_display[0]), float(self._pump_display[1])]
+        if self._pump_px is False:
+            # 조준 보정 행렬은 픽셀 → 바닥 cm. 그 역행렬로 펌프의 바닥 좌표를 화면 픽셀로 바꿈
+            try:
+                v = np.linalg.inv(aim.h) @ np.array([aim.pump_x, aim.pump_y, 1.0])
+                self._pump_px = [round(float(v[0] / v[2]), 1), round(float(v[1] / v[2]), 1)] if abs(v[2]) > 1e-9 else None
+            except np.linalg.LinAlgError:
+                self._pump_px = None
+        target = None
+        if getattr(hw, "state", None) in ("카운트다운", "분사중"):
+            # 조준 중인 불 (fix/servo-aim-hold의 hw.target). 없으면 판단 결과의 첫 번째 불
+            target = getattr(hw, "target", None) or (hw.cmd.get("fire_points") or [None])[0]
+        return {"pump": self._pump_px,
+                "target": [round(float(target[0]), 1), round(float(target[1]), 1)] if target else None}
 
     def snapshot(self):
         with self._lock:

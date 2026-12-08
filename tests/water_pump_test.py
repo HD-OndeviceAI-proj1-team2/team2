@@ -27,7 +27,7 @@ from output import WaterPump, actuators_config
 PUMP_ON_SECONDS = 1.0
 
 # ---- 펌프 설정 (직접 확인한 값으로 바꾸세요. 확정되면 actuators_config.py로 옮겨 함께 씁니다) ----
-PWM_FREQUENCY = 500       # PWM 주파수(Hz). None이면 세기 조절 없이 켜기/끄기만 (펌프가 PWM으로 안 돌 때)
+PWM_FREQUENCY = None      # PWM 주파수(Hz). None = 켜기/끄기만 (릴레이 모듈). ULN2003·MOSFET이면 500 (output_controller.py의 PUMP_PWM_HZ와 같게)
 SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] 실측 전 예시값
 MAX_ON_SEC = 3.0          # 안전장치 확인용으로 짧게 둔 최대 분사 시간(초)
 

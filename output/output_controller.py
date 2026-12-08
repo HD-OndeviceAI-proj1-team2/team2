@@ -55,7 +55,8 @@ PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AIM_FILE = os.path.join(PROJECT_DIR, actuators_config.AIM_CALIBRATION_FILE)
 # ---- 펌프 보정값 (직접 잰 값으로 바꾸세요. tests/water_pump_test.py와 같은 값이어야 함) ----
 SERVO_DETACH_SEC = 0.7      # 서보가 멈추고 이 시간(초)이 지나면 신호를 끊어 떨림 방지
-PUMP_PWM_HZ = 500            # 펌프 PWM 주파수 (Hz). None이면 세기 조절 없이 켜기/끄기만
+PUMP_PWM_HZ = None           # 펌프 PWM 주파수 (Hz). None = 켜기/끄기만 (릴레이 모듈: 항상 100%, PWM을 주면 접점 손상)
+                             # ULN2003·MOSFET 모듈로 세기를 조절할 때만 500
 SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(cm), 세기(0~1)] 실측 전 예시값
                                                         # 보정 파일에 실측 분사표가 있으면 그걸 씀 (웹 도구 시험 분사)
 

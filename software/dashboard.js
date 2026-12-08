@@ -14,7 +14,7 @@ const dateKst = new Intl.DateTimeFormat("ko-KR", {
 });
 const finite = Number.isFinite;
 const tempText = t => finite(t) ? t.toFixed(1) + "℃" : missing;
-const batteryName = id => "B-" + String(id).padStart(2, "0");
+const batteryName = id => "배터리 " + String(id).padStart(2, "0");   // 배터리 01, 배터리 02 ...
 const checkLevels = {CHECK:1, WARN:1, DANGER:1};   // 배터리가 이 단계의 ROI와 겹치면 '확인 필요' 표시
 const svgNS = "http://www.w3.org/2000/svg";
 function shape(tag, attrs, text) {
@@ -70,7 +70,7 @@ function renderAim(aim) {
   }
   if (pump) {
     parts.push(shape("circle", {cx:pump[0], cy:pump[1], r:9, fill:"var(--blue)", stroke:"#0b111a", "stroke-width":2}),
-      caption(pump[0] - 26, pump[1] + 26, "펌프·서보", "var(--blue)"));
+      caption(pump[0] - 26, pump[1] + 26, "서보펌프", "var(--blue)"));
   }
   if (target) {
     const [x,y] = target;

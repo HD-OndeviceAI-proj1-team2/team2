@@ -44,8 +44,8 @@ function renderMap(s, size) {
     const label = batteryName(id) + "　" + tempText(s.temperatures?.[id]) + (needCheck ? "　확인 필요" : "");
     const outline = shape("polygon", needCheck
       ? {points:corners.map(p=>p.join(",")).join(" "), fill:color, "fill-opacity":0.18,
-         stroke:color, "stroke-width":3, class:"needCheck"}
-      : {points:corners.map(p=>p.join(",")).join(" "), fill:"none", stroke:color, "stroke-dasharray":"6 4"});
+         stroke:color, "stroke-width":2, "stroke-opacity":0.8, class:"needCheck"}
+      : {points:corners.map(p=>p.join(",")).join(" "), fill:"none", stroke:color, "stroke-opacity":0.55, "stroke-dasharray":"6 4"});
     shapes.push(outline, caption(corners[0][0],Math.max(LABEL_SIZE+2,corners[0][1]-3),label,color));
   }
   renderBatteryCheck(checks);
@@ -72,8 +72,11 @@ function renderAim(aim) {
       stroke:"var(--aim)", "stroke-width":2.5, "stroke-dasharray":"8 5"}));
   }
   if (pump) {
-    parts.push(shape("circle", {cx:pump[0], cy:pump[1], r:9, fill:"var(--blue)", stroke:"#0b111a", "stroke-width":2}),
-      caption(pump[0] - 16, pump[1] + 19, "서보펌프", "var(--blue)"));
+    // 기호는 물방울 이모지. 오른쪽 끝에 가까워도 잘리지 않게 이름은 기호 왼쪽에 붙임
+    const name = caption(pump[0] - 10, pump[1] + 3, "서보펌프", "var(--blue)");
+    name.setAttribute("text-anchor", "end");
+    parts.push(shape("text", {x:pump[0], y:pump[1], "font-size":16, "text-anchor":"middle",
+      "dominant-baseline":"central"}, "💧"), name);
   }
   if (target) {
     const [x,y] = target;

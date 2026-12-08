@@ -42,6 +42,7 @@ class DashboardFeed:
         self._history = deque(maxlen=200)
         self._event_seq = 0
         self._pump_px = False        # 펌프(서보) 화면 위치. False = 아직 계산 안 함 (조준 보정은 실행 중 바뀌지 않음)
+        self._pump_display = cfg["web"].get("pump_display_px")   # 화면 표시용 펌프 위치. 없으면 조준 보정 위치
 
     def publishCamera(self, jpeg: bytes, detections, captured_at: float):
         """영상 담당 연결점. jpeg와 RGB 픽셀 bbox는 같은 프레임, 시각은 monotonic 초."""
@@ -186,6 +187,9 @@ class DashboardFeed:
         aim = getattr(getattr(hw, "servo", None), "aim", None)
         if aim is None:
             return None
+        if self._pump_px is False and self._pump_display:
+            # 화면에만 다른 자리에 표시 (실제 조준 계산은 그대로 보정 위치를 씀)
+            self._pump_px = [float(self._pump_display[0]), float(self._pump_display[1])]
         if self._pump_px is False:
             # 조준 보정 행렬은 픽셀 → 바닥 cm. 그 역행렬로 펌프의 바닥 좌표를 화면 픽셀로 바꿈
             try:

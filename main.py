@@ -27,6 +27,7 @@ import time
 import math
 from pathlib import Path
 from dataclasses import replace
+from output.speaker import Speaker
 
 import yaml
 import cv2
@@ -427,7 +428,12 @@ def main() -> None:
         # --------------------------------------------------------------
         # 7. 하드웨어 초기화
         # --------------------------------------------------------------
-        hw = HardwareController()
+        sp = cfg["speaker"]
+        speaker = Speaker(
+            files={"check": sp["check_file"], "warn": sp["warning_file"], "danger": sp["danger_file"],
+                   "spray": sp["WaterPump_notice_file"], "fault": sp["fix_notice_file"]},
+            player=sp.get("player"), repeat_sec=sp.get("repeat_sec"), sink_keyword=sp.get("sink_keyword"))
+        hw = HardwareController(speaker=speaker)
 
         adc = PCF8591(
             bus_number=I2C_BUS

@@ -132,7 +132,7 @@ function renderState(s) {
     badge.textContent = "▲ " + causeNames[key];
     return badge;
   }));
-  el("scene").style.setProperty("--worker-color",level === "DANGER" ? colors.DANGER : colors.NORMAL);
+  el("scene").style.setProperty("--worker-color", "#00BFFF");
   const seconds = s.remaining_sec;
   const timer = finite(seconds) ? Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0") : missing;
   el("action").textContent = {NORMAL:"정상 모니터링 중", CHECK:"관리자 확인 필요",

@@ -30,7 +30,7 @@ thermal:
   flip_horizontal: true      # 센서 배열을 좌우로 뒤집어 파이카메라 화면과 같은 방향으로 맞춤
                              # (12/7 보정 웹에서 좌우 반대로 보임 확인). 센서 다는 방향을 바꾸면 다시 확인
 
-  warn_temp: 40.0            # [T_WARN]  이 온도 이상이면 경고 후보 (REQ-001) - 기준값 60℃ / 시연값 40℃
+  warn_temp: 50.0            # [T_WARN]  이 온도 이상이면 경고 후보 (REQ-001) - 기준값 60℃ / 시연값 50℃
   warn_hold_sec: 1.0         # [WARN_HOLD_SEC] 위 상태가 이만큼 이어져야 경고
 
   danger_temp: 70.0            # [T_DANGER]  이 온도 이상이면 대피 후보 (REQ-003, 12/4 100℃ → 90℃) - 기준값 90℃ / 시연값 70℃
@@ -38,7 +38,7 @@ thermal:
                              # ※ 시연은 캡톤 히터 안전 범위 안에서 하므로, 시연용으로 낮출 때는
                              #    이 숫자만 바꾸고 이유를 기록하세요.
 
-  clear_temp: 30.0           # [T_CLEAR] 경고 → 주의 히스테리시스 기준. 모든 ROI가 이 온도 이하여야 함 - 기준값 50℃ / 시연값 30℃
+  clear_temp: 40.0           # [T_CLEAR] 경고 → 주의 히스테리시스 기준. 모든 ROI가 이 온도 이하여야 함 - 기준값 50℃ / 시연값 40℃
   clear_hold_sec: 10.0       # [CLEAR_HOLD_SEC] 위 상태가 이만큼 유지되면 주의 (REQ-013)
 
   # [BATTERY_ZONES] 배터리 자리 = 점 4개로 정한 고정 영역 (REQ-014, 12/4 확정)
@@ -49,7 +49,7 @@ thermal:
   #   읽는 코드: calibration/thermal_to_rgb.py 의 ThermalToRgb.battery_zones · zoneMaxTemp(frame, id)
 
   roi:
-    min_temp: 40.0           # 이 온도 이상인 칸은 ROI로 저장 (관제 표시·불 대조용). 보통 warn_temp와 같게 둠 - 기준값 60℃ / 시연값 40℃
+    min_temp: 50.0           # 이 온도 이상인 칸은 ROI로 저장 (관제 표시·불 대조용). 보통 warn_temp와 같게 둠 - 기준값 60℃ / 시연값 50℃
     min_pixels: 1            # 이보다 작은 덩어리는 노이즈로 보고 무시 (32×24 해상도라 작은 열원은 1~2칸)
 
 

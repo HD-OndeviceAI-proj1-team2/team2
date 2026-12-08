@@ -14,7 +14,7 @@ class Level(IntEnum):
 @dataclass(frozen=True)
 class Config:
     # ---- 온도 (℃) ----
-    T_WARN: float = 40.0
+    T_WARN: float = 50.0
     T_DANGER: float = 70.0
     T_FIRE: float = 60.0          # 불 객체 위치 온도가 이보다 높으면 '불' → 대피, 낮으면 오감지
     WARN_OFFSET: float = 10.0     # 경보 추적: T_WARN - 이 값보다 낮아지면 CHECK, 10초 뒤에도 이상이면 대피
@@ -29,7 +29,7 @@ class Config:
 
     # ---- ROI (RGB 좌표 px) ----
     ROI_RADIUS_PX: float = 40.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름
-    FIRE_ROI_RADIUS_PX: float = 60.0   # 불 객체 기준 ROI 반지름
+    FIRE_ROI_RADIUS_PX: float = 90.0   # 불 객체 기준 ROI 반지름
     FIRE_PROBE_PX: float = 45.0        # 불 좌표 주변 이 반경 안의 최고온도로 오감지 판단
     ROI_MATCH_PX: float = 60.0         # 이전 ROI 중심과 이 거리 안이면 같은 ROI (id·타이머 유지)
     MIN_BLOB_PIXELS: int = 2           # 이보다 작은 픽셀 덩어리는 잡음

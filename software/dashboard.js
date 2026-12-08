@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const missing = "미수신";
-const levels = {NORMAL:"정상", CHECK:"주의", WARN:"경고", DANGER:"대피"};
+const levels = {NORMAL:"정상", CHECK:"주의", WARN:"경보", DANGER:"대피"};
 const colors = {NORMAL:"var(--green)", CHECK:"var(--yellow)", WARN:"var(--yellow)", DANGER:"var(--red)"};
 const sensors = {vision:"RGB 카메라", thermal:"열화상 카메라", gas:"가스 센서"};
 const causeNames = {temp:"고온", gas:"가스", fire:"화재", timeout:"시간 초과"};
@@ -41,7 +41,10 @@ function renderMap(s, size) {
     // 판단 엔진이 이 배터리와 겹치는 ROI(주의·경고·대피)를 찾은 경우 = 확인 필요 (software/battery.py battery_levels)
     const needCheck = level in checkLevels;
     if (needCheck) checks.push({id, level});
-    const label = batteryName(id) + "　" + tempText(s.temperatures?.[id]) + (needCheck ? "　확인 필요" : "");
+    const label = batteryName(id)
+      + " · " + (levels[level] ?? missing)
+      + " · " + tempText(s.temperatures?.[id])
+      + (needCheck ? " · 확인 필요" : "");
     const outline = shape("polygon", needCheck
       ? {points:corners.map(p=>p.join(",")).join(" "), fill:color, "fill-opacity":0.18,
          stroke:color, "stroke-width":2, "stroke-opacity":0.8, class:"needCheck"}

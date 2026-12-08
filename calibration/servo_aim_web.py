@@ -201,6 +201,11 @@ class ServoAimTool:
                     self.pump.off()
                 except Exception as e:
                     self.pump_error = f"펌프 끄기 실패: {e}"
+            if self.servo is not None:
+                try:
+                    self.servo.hold(False)     # 분사가 끝났으니 붙잡기를 풂 (SERVO_DETACH_SEC 뒤 신호 끊김)
+                except Exception as e:
+                    self.servo_error = f"서보 명령 실패: {e}"
             if note:
                 self.message = note
 
@@ -223,9 +228,11 @@ class ServoAimTool:
             if not self.pump.use_pwm:
                 power = 1.0
             try:
+                if self.servo is not None:
+                    self.servo.hold(True)       # 분사하는 동안 서보를 붙잡음 (본 프로그램과 같은 조건. 힘이 풀리면 물 압력에 밀림)
                 self.pump.off()                 # 자동 꺼짐 상태 풀기
                 if not self.pump.on(power):
-                    self.message = "펌프를 켜지 못했습니다"
+                    self.stopPump("펌프를 켜지 못했습니다")   # 서보 붙잡기도 풂
                     return
             except Exception as e:
                 self.stopPump(f"분사 실패: {e}")

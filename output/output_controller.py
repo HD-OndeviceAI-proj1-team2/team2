@@ -43,8 +43,8 @@ import time
 from calibration.servo_aim import loadAimCalculator, loadSprayTable
 from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
 
-COUNTDOWN_SEC = 5            # 조준한 뒤 분사까지 기다리는 시간 (초)
-FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
+COUNTDOWN_SEC = 12           # 첫 분사: 분사 안내 방송이 '시작'된 뒤 분사까지 (방송 11초 + 여유 1초)
+RESPRAY_WAIT_SEC = 0         # 같은 대피 중 두 번째 분사부터: 조준 뒤 분사까지 (안내 방송 없음)
 PUMP_MAX_SEC = 8.0           # 안전장치: 한 번 분사의 최대 시간 (초). 지나면 불이 있어도 펌프가 저절로 꺼짐
 SPRAY_MAX_COUNT = 3          # 안전장치: 대피 한 번(리셋 전까지)에 분사할 수 있는 최대 횟수 (가정값, 결정 필요)
 HOME_ANGLE = 0               # 평상시 서보 각도 (도)
@@ -61,7 +61,7 @@ SPRAY_TABLE = [[10.0, 0.5], [20.0, 0.7], [30.0, 1.0]]   # [펌프에서 거리(c
 
 
 class HardwareController:
-    def __init__(self, pin_factory=None):
+    def __init__(self, pin_factory=None, speaker=None):
         # pin_factory는 노트북에서 가짜 핀으로 시험할 때만 넘김. 평소에는 None
         cfg = actuators_config
 
@@ -101,6 +101,10 @@ class HardwareController:
 
         self._home()                 # 서보는 중앙에서 시작
         self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
+        
+        self.speaker = speaker       # None이면 방송 없이 지금처럼 동작
+        self.spray_notice_done = False   # 이번 대피에서 분사 안내 방송이 이미 시작됐는지
+        self.wait_sec = COUNTDOWN_SEC    # 이번 카운트다운에서 기다릴 시간
 
     # ------------------------------------------------------------------
     def handle_command(self, cmd: dict):
@@ -124,16 +128,19 @@ class HardwareController:
             if level == 0:
                 self.led.on("green")
                 self._go("대기", "NORMAL → 모든 장치 OFF, 초록 LED ON")
+                self._say_stop()
 
             # 주의
             elif level == 1:
                 self.led.blink("yellow")
                 self._go("대기", "CHECK → 노란 LED 깜빡임")
+                self._announce("check")
 
             # 경보
             elif level == 2:
                 self.led.on("yellow")
                 self._go("대기", "WARN → 노란 LED ON")
+                self._announce("warn")
 
             # 이전 단계 갱신
             self.prev_level = level
@@ -149,7 +156,9 @@ class HardwareController:
             self.fan.on()
             self.spray_count = 0
             self.fire_since = None
+            self.spray_notice_done = False
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
+            self._announce("danger")
 
         # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
         """
@@ -198,7 +207,15 @@ class HardwareController:
             if result is None:
                 return
             self.t0, self.last_count = now, None
-            self._go("카운트다운", f"불 {point} 조준 (거리 {result['distance']:.0f} cm), {COUNTDOWN_SEC}초 후 분사")
+            if self.spray_notice_done:                     # 이번 대피에서 이미 안내함 → 안내 없이
+                self.wait_sec = RESPRAY_WAIT_SEC
+                msg = f"불 {point} 조준 (거리 {result['distance']:.0f} cm), 안내 생략 → {RESPRAY_WAIT_SEC}초 후 분사"
+            else:                                          # 첫 분사 → 안내 방송 요청
+                self.wait_sec = COUNTDOWN_SEC
+                if self.speaker is not None:
+                    self.speaker.request_once("spray")
+                msg = f"불 {point} 조준 (거리 {result['distance']:.0f} cm), 분사 안내 시작 후 {COUNTDOWN_SEC}초 뒤 분사"
+            self._go("카운트다운", msg)
 
         # ---- 카운트다운 (불이 움직이면 계속 조준) ----
         elif self.state == "카운트다운":
@@ -206,11 +223,18 @@ class HardwareController:
             if result is None:
                 self._go("경보중", "조준할 수 없음 → 카운트다운 취소")
                 return
-            left = COUNTDOWN_SEC - int(now - self.t0)
+
+            started = self._spray_notice_started()
+            if started is None:
+                self._note("분사 안내 방송 대기 중 (대피 방송이 끝나면 시작)")
+                return
+            self.spray_notice_done = True                  # ← 추가: 안내가 실제로 시작된 뒤에야 '안내함'
+
+            left = self.wait_sec - int(now - started)      # ← COUNTDOWN_SEC → self.wait_sec
             if left > 0 and left != self.last_count:
                 print(f"    [카운트다운] {left}")
                 self.last_count = left
-            if now - self.t0 >= COUNTDOWN_SEC:
+            if now - started >= self.wait_sec:             # ← COUNTDOWN_SEC → self.wait_sec
                 power = self.pump.power_for(result["distance"])
                 if self.pump.on(power):
                     self.spray_count += 1
@@ -296,3 +320,17 @@ class HardwareController:
         if msg != self.last_note:
             print(f"    [하드웨어] {self.state}: {msg}")
             self.last_note = msg
+
+    # 도움 함수 (스피커가 없으면 예전처럼 조준한 시각 기준)
+    def _announce(self, name):
+        if self.speaker: self.speaker.announce(name)
+    def _say_stop(self):
+        if self.speaker: self.speaker.stop()
+    def _request_spray_notice(self):
+        self.t0 = time.monotonic()
+        if self.speaker: self.speaker.request_once("spray")
+    def _spray_notice_started(self):
+        """카운트다운 기준 시각. 안내 없는 재분사이거나 스피커가 없으면 조준한 시각(self.t0)"""
+        if self.wait_sec == RESPRAY_WAIT_SEC or self.speaker is None:
+            return self.t0
+        return self.speaker.started_at("spray")

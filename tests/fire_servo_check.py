@@ -3,8 +3,9 @@
 # 흐름 (본 프로그램 main.py와 같은 판단·조준 코드, 분사 순서는 DOC-02 REQ-031·038)
 #   1. AI 카메라가 불을 찾음 → 불 박스 바닥 가운데 좌표 (input/rgb_camera.py)
 #   2. 그 자리 열화상 온도가 T_FIRE를 넘는지 확인. 아니면 오감지로 무시 (software/roi_manager.py와 같은 계산)
-#   3. 서보가 그 좌표로 조준 (calibration/servo_aim.json)
+#   3. 서보가 그 좌표로 조준 (calibration/servo_aim.json, 불 높이 FIRE_HEIGHT_CM 보정은 본 프로그램과 같음)
 #   4. 불이 FIRE_CONFIRM_SEC 동안 계속 보이면 "5초 뒤 물 분사" 안내 → COUNTDOWN_SEC 동안 계속 조준
+#      (이때부터 분사가 끝날 때까지 서보를 붙잡음: 힘이 풀린 서보는 물 압력·호스에 밀림)
 #   5. 펌프 ON. 불이 움직이면 서보가 따라감
 #   6. 불이 FIRE_GONE_SEC 동안 안 보이면 펌프 OFF (최소 MIN_SPRAY_SEC 분사) → 서보 중앙 → 다시 1번부터
 #   안전장치: 한 번 분사는 PUMP_MAX_SEC까지, 최대 SPRAY_MAX_COUNT회 (본 프로그램과 같은 값)
@@ -41,8 +42,8 @@ import yaml  # noqa: E402
 from calibration.servo_aim import loadAimCalculator, loadSprayTable  # noqa: E402
 from calibration.thermal_to_rgb import ThermalToRgb  # noqa: E402
 from output import actuators_config  # noqa: E402
-from output.output_controller import (  # noqa: E402  분사 시간 값은 본 프로그램과 같은 값을 씀
-    COUNTDOWN_SEC, FIRE_CONFIRM_SEC, HOME_ANGLE, PUMP_MAX_SEC, SPRAY_MAX_COUNT, SPRAY_TABLE,
+from output.output_controller import (  # noqa: E402  분사 시간·불 높이 값은 본 프로그램과 같은 값을 씀
+    COUNTDOWN_SEC, FIRE_CONFIRM_SEC, FIRE_HEIGHT_CM, HOME_ANGLE, PUMP_MAX_SEC, SPRAY_MAX_COUNT, SPRAY_TABLE,
 )
 from output.servo import Servo  # noqa: E402
 from output.water_pump import WaterPump  # noqa: E402
@@ -97,6 +98,7 @@ class FireFighter:
             if self.state == "분사":
                 self._stopSpray("조준할 수 없는 곳으로 불이 옮겨 감 → 펌프 OFF")
             elif self.state == "카운트다운":
+                self.servo.hold(False)
                 self._go("감시", "조준할 수 없는 곳 → 카운트다운 취소")
             self.seen_since = None
             return None
@@ -109,6 +111,7 @@ class FireFighter:
                 if self.seen_since is None:
                     self.seen_since = now
                 if now - self.seen_since >= FIRE_CONFIRM_SEC:
+                    self.servo.hold(True)          # 분사가 끝날 때까지 서보를 붙잡음
                     self.t0, self.last_count = now, None
                     self._go("카운트다운", f"불 확인! {COUNTDOWN_SEC}초 뒤 물 분사합니다 "
                                          f"(펌프에서 {aim['distance']:.0f} cm)")
@@ -141,13 +144,14 @@ class FireFighter:
 
     def _aim(self, point):
         """서보를 불 좌표로. 분사해도 되는 조준이면 결과 dict, 아니면 None"""
-        r = self.servo.aim_at(point[0], point[1])
+        r = self.servo.aim_at(point[0], point[1], height=FIRE_HEIGHT_CM)
         if r is None or r["out_of_range"]:
             return None
         return r
 
     def _home(self):
-        """서보 중앙. 이미 중앙이면 다시 보내지 않음 (매번 보내면 신호가 안 끊겨 떨림)"""
+        """서보 중앙 (붙잡기도 풂). 이미 중앙이면 다시 보내지 않음 (매번 보내면 신호가 안 끊겨 떨림)"""
+        self.servo.hold(False)
         if self.servo.angle != HOME_ANGLE:
             self.servo.move(HOME_ANGLE)
 
@@ -258,6 +262,9 @@ def main():
     pump_mode = "켜기/끄기만, 항상 100% (릴레이)" if PWM_FREQUENCY is None else f"PWM {PWM_FREQUENCY}Hz, 거리별 세기"
     thermal_mode = "끔" if args.no_thermal else f"켬 (조준점 반지름 {c.FIRE_PROBE_PX:.0f}px 안 > {c.T_FIRE:.0f}℃)"
     print(f"펌프 {pump_mode} | 열화상 확인 {thermal_mode} | 불 신뢰도 기준 {cam.threshold}")
+    print("카메라 위치를 계산할 수 없어 불 높이 보정 없음" if aim.camera is None else
+          f"카메라 렌즈 위치(바닥 보정으로 계산) ({aim.camera[0]:.1f}, {aim.camera[1]:.1f}) cm, "
+          f"높이 {aim.camera[2]:.1f} cm · 불 높이 보정 {FIRE_HEIGHT_CM:g} cm")
     print(f"불 {FIRE_CONFIRM_SEC}초 확인 → 안내 후 {COUNTDOWN_SEC}초 → 분사 → 불이 {c.FIRE_GONE_SEC}초 안 보이면 OFF "
           f"(한 번 최대 {PUMP_MAX_SEC:.0f}초, {SPRAY_MAX_COUNT}회까지)")
     print(f"확인용 사진: {SNAPSHOT}  /  끝내려면 Ctrl+C\n")

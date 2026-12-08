@@ -21,8 +21,7 @@ class Config:
     WARN_TRACK_SEC: float = 10.0  # 경보 ROI 추적 시간 (시연용 10초)
 
     # ---- 가스 (센서 단위 그대로, 예시값) ----
-    # TODO: 가스 센서(PCF8591)는 0~255 값을 줌. MQ-2로 직접 재서 0~255 안의 값으로 바꿔야 함
-    GAS_DANGER: float = 130.0
+    GAS_DANGER: float = 200.0
 
     WARN_HOLD_SEC: float = 1.0
     FIRE_HOLD_SEC: float = 1.0
@@ -31,7 +30,7 @@ class Config:
     # ---- ROI (RGB 좌표 px) ----
     ROI_RADIUS_PX: float = 40.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름
     FIRE_ROI_RADIUS_PX: float = 60.0   # 불 객체 기준 ROI 반지름
-    FIRE_PROBE_PX: float = 30.0        # 불 좌표 주변 이 반경 안의 최고온도로 오감지 판단
+    FIRE_PROBE_PX: float = 45.0        # 불 좌표 주변 이 반경 안의 최고온도로 오감지 판단
     ROI_MATCH_PX: float = 60.0         # 이전 ROI 중심과 이 거리 안이면 같은 ROI (id·타이머 유지)
     MIN_BLOB_PIXELS: int = 2           # 이보다 작은 픽셀 덩어리는 잡음
 

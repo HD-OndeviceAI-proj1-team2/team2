@@ -26,6 +26,10 @@ h2 small,.metricTitle small { color:var(--muted); font-size:.8em }
 #alert { top:12px; left:12px; right:12px; background:#b90000; color:white; text-align:center; font-weight:bold }
 .viewport:has(#alert:not([hidden])) #workers { top:3.5em }
 #noFrame { left:12px; bottom:12px; margin:0; color:var(--muted) }
+#batteryCheck { position:absolute; right:12px; bottom:12px; border-radius:4px; padding:.45em .75em; font-weight:bold;
+  color:#0b111a; background:var(--accent,var(--yellow)) }
+#zones .needCheck { animation:blink 1.2s steps(1,end) infinite }
+@media(prefers-reduced-motion:reduce) { #zones .needCheck { animation:none } }
 .viewport:has(#zones:empty) #noFrame { bottom:50%; left:50%; transform:translate(-50%,50%); background:transparent }
 .sidebar { display:grid; gap:clamp(8px,.85vw,16px); grid-template-rows:auto auto auto minmax(0,1fr); min-height:0 }
 .sidebar .panel { padding:.65em .8em }

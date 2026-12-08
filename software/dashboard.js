@@ -15,6 +15,7 @@ const dateKst = new Intl.DateTimeFormat("ko-KR", {
 const finite = Number.isFinite;
 const tempText = t => finite(t) ? t.toFixed(1) + "℃" : missing;
 const batteryName = id => "B-" + String(id).padStart(2, "0");
+const checkLevels = {CHECK:1, WARN:1, DANGER:1};   // 배터리가 이 단계의 ROI와 겹치면 '확인 필요' 표시
 const svgNS = "http://www.w3.org/2000/svg";
 function shape(tag, attrs, text) {
   const node = document.createElementNS(svgNS, tag);
@@ -31,16 +32,22 @@ function renderMap(s, size) {
   el("scene").setAttribute("viewBox", [0,0,w,h].join(" "));
   el("frame").setAttribute("width",w);
   el("frame").setAttribute("height",h);
-  const shapes = [];
+  const shapes = [], checks = [];
   for (const [id,corners] of Object.entries(s.zones ?? {})) {
     if (!corners?.length) continue;
     const level = s.batteries?.[id];
     const color = level === "NORMAL" && !finite(s.temperatures?.[id]) ? "var(--gray)" : colors[level] ?? "var(--gray)";
-    const label = batteryName(id) + "　" + tempText(s.temperatures?.[id]);
-    const outline = shape("polygon", {points:corners.map(p=>p.join(",")).join(" "), fill:"none",
-      stroke:color, "stroke-dasharray":"6 4"});
+    // 판단 엔진이 이 배터리와 겹치는 ROI(주의·경고·대피)를 찾은 경우 = 확인 필요 (software/battery.py battery_levels)
+    const needCheck = level in checkLevels;
+    if (needCheck) checks.push({id, level});
+    const label = batteryName(id) + "　" + tempText(s.temperatures?.[id]) + (needCheck ? "　확인 필요" : "");
+    const outline = shape("polygon", needCheck
+      ? {points:corners.map(p=>p.join(",")).join(" "), fill:color, "fill-opacity":0.18,
+         stroke:color, "stroke-width":3, class:"needCheck"}
+      : {points:corners.map(p=>p.join(",")).join(" "), fill:"none", stroke:color, "stroke-dasharray":"6 4"});
     shapes.push(outline, caption(corners[0][0],Math.max(15,corners[0][1]-4),label,color));
   }
+  renderBatteryCheck(checks);
   for (const r of s.rois ?? []) {
     const [x,y] = r.center, color = colors[r.level] ?? "var(--gray)";
     const label = r.roi_id + " " + tempText(r.temp);
@@ -50,6 +57,14 @@ function renderMap(s, size) {
     shapes.push(circle, caption(x,Math.max(15,y-r.radius),label,color));
   }
   el("zones").replaceChildren(...shapes);
+}
+
+// 화면 위 안내: "확인 필요 · B-01, B-03". 대피인 배터리가 하나라도 있으면 빨강, 아니면 노랑
+function renderBatteryCheck(checks) {
+  const box = el("batteryCheck");
+  box.hidden = checks.length === 0;
+  box.textContent = box.hidden ? "" : "확인 필요 · " + checks.map(c=>batteryName(c.id)).join(", ");
+  box.style.setProperty("--accent", checks.some(c=>c.level === "DANGER") ? "var(--red)" : "var(--yellow)");
 }
 
 let displayedFrame = null;

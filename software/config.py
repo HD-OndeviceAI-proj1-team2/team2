@@ -28,7 +28,7 @@ class Config:
     GAS_WARMUP_SEC: float = 180.0
 
     # ---- ROI (RGB 좌표 px) ----
-    ROI_RADIUS_PX: float = 40.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름
+    ROI_RADIUS_PX: float = 60.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름
     FIRE_ROI_RADIUS_PX: float = 90.0   # 불 객체 기준 ROI 반지름
     FIRE_PROBE_PX: float = 45.0        # 불 좌표 주변 이 반경 안의 최고온도로 오감지 판단
     ROI_MATCH_PX: float = 60.0         # 이전 ROI 중심과 이 거리 안이면 같은 ROI (id·타이머 유지)

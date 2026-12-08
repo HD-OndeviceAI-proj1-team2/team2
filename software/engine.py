@@ -17,6 +17,19 @@ from .models import Decision, FrameInput, HardwareCommand, Point
 from .roi_manager import RoiManager
 from .thermal import ThermalMap
 
+def worker_overlaps_roi(box, roi) -> bool:
+    """작업자 Bounding Box와 ROI 원의 겹침 여부 판단."""
+
+    x1, y1, x2, y2 = box
+    cx, cy = roi.center
+
+    # ROI 중심에서 가장 가까운 사각형 내부 좌표
+    x = max(min(x1, x2), min(cx, max(x1, x2)))
+    y = max(min(y1, y2), min(cy, max(y1, y2)))
+
+    # 최단 거리가 ROI 반지름 이하이면 겹침
+    return math.hypot(cx - x, cy - y) <= roi.radius
+
 
 class SafetyEngine:
     def __init__(self, cfg: Config, to_rgb: Callable[[int, int], Point]) -> None:
@@ -108,6 +121,27 @@ class SafetyEngine:
                                  fire_present=bool(fire_points),
                                  fire_points=fire_points or None,
                                  fire_cleared=self._fire_cleared)
+        # 주의 또는 경보 단계에서만 작업자 ROI 진입 판단
+        elif level in (Level.CHECK, Level.WARN):
+            # 주의 또는 경보 상태의 ROI만 추출
+            active_rois = [
+                r for r in rois
+                if r.level in (Level.CHECK, Level.WARN)
+            ]
+
+            # 작업자와 ROI가 하나라도 겹치는지 확인
+            overlap = any(
+                worker_overlaps_roi(box, r)
+                for box in frame.worker_boxes
+                for r in active_rois
+            )
+
+            # 하드웨어에 작업자 ROI 진입 신호 전달
+            hw = HardwareCommand(
+                level,
+                causes,
+                worker_in_roi=overlap
+            )
         else:
             hw = HardwareCommand(level, causes)
 

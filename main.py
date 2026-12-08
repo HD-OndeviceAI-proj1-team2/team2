@@ -88,6 +88,7 @@ class SensorHub:
         self.temps = [[25.0] * 32 for _ in range(24)]
         self.fires = []
         self.workers = 0
+        self.worker_boxes = []
         self.batteries = list(batteries)
 
         self.updated = {
@@ -119,11 +120,24 @@ class SensorHub:
             self.updated["thermal"] = time.monotonic()
             self.errors["thermal"] = None
 
-    def set_vision(self, workers: int, fires: list) -> None:
+    def set_vision(
+        self,
+        workers: int,
+        fires: list,
+        detections=()
+    ) -> None:
 
         with self._lock:
             self.workers = workers
             self.fires = list(fires)
+
+            # 작업자 객체의 Bounding Box만 저장
+            self.worker_boxes = [
+                tuple(d["bbox"])
+                for d in detections
+                if d["class"] == "worker"
+            ]
+
             self.updated["vision"] = time.monotonic()
             self.errors["vision"] = None
 
@@ -167,7 +181,11 @@ class SensorHub:
                 temps=self.temps,
                 fires=list(self.fires) if vision_valid else [],
                 workers=self.workers if vision_valid else 0,
-                batteries=list(self.batteries)
+                batteries=list(self.batteries),
+                worker_boxes=(
+                    list(self.worker_boxes)
+                    if vision_valid else []
+                )
             )
 
             return (
@@ -226,7 +244,8 @@ def vision_thread(
                 if data["valid"]:
                     hub.set_vision(
                         data["workers"],
-                        data["fires"]
+                        data["fires"],
+                        data["detections"]
                     )
                 # 웹으로 영상 전달
                 try:
@@ -281,7 +300,8 @@ def save_level_change(
     frame,
     reset,
     response_time_ms,
-    vision_valid=True
+    vision_valid=True,
+    thermal_valid=True
 ) -> None:
     """저장에 실패해도 판단·하드웨어는 계속 돈다."""
     if save_event is None:
@@ -299,12 +319,23 @@ def save_level_change(
     # 가장 뜨거운 ROI 온도 (ROI가 없으면 None)
     roi_temp = max((r.max_temp for r in decision.rois), default=None)
 
+    # 위험 원인 배터리 ID 추출
+    cause_batteries = (
+        None if not thermal_valid else sorted(
+            bid for bid, lv in decision.batteries.items()
+            if decision.level > 0
+            and lv == decision.level
+            and decision.temp_level == decision.level
+        )
+    )
+
     try:
         event_id = save_event(
             timestamp=time.time(),
             prev_stage=STAGE_NAMES[int(prev_level)],
             new_stage=STAGE_NAMES[int(decision.level)],
             reasons=reasons,
+            cause_batteries=cause_batteries,
             fire_roi_temp=None if roi_temp is None else round(roi_temp, 1),
             worker_count=frame.workers if vision_valid else None,
             response_time_ms=round(response_time_ms, 2),
@@ -327,6 +358,8 @@ def to_hw_dict(cmd: HardwareCommand) -> dict:
         "fire_present": cmd.fire_present,
         "fire_points": [list(p) for p in cmd.fire_points] if cmd.fire_points else None,
         "fire_cleared": cmd.fire_cleared,
+        # 작업자 ROI 진입 여부
+        "worker_in_roi": cmd.worker_in_roi,
     }
 
 
@@ -598,7 +631,8 @@ def main() -> None:
                     hw_command,
                     workers_present=None,
                     fire_present=None,
-                    fire_points=None
+                    fire_points=None,
+                    worker_in_roi=None
                 )
 
             # 명령이 변경된 경우에만 하드웨어로 전달
@@ -632,6 +666,7 @@ def main() -> None:
                 f"불={len(frame.fires) if vision_valid else 'UNKNOWN'} | "
                 f"가스={gas_status} | "
                 f"ROI={len(decision.rois)} | "
+                f"WORKER_IN_ROI={hw_command.worker_in_roi} | "
                 f"RGB={'OK' if vision_valid else 'ERROR'} | "
                 f"THERMAL={'OK' if thermal_valid else 'ERROR'} | "
                 f"HW={hw.state}"
@@ -650,7 +685,8 @@ def main() -> None:
                     frame,
                     reset,
                     response_ms,
-                    vision_valid=vision_valid
+                    vision_valid=vision_valid,
+                    thermal_valid=thermal_valid
                 )
                 prev_level = int(decision.level)
 

@@ -60,6 +60,22 @@ class RoiManager:
         fire_now: Set[str] = set()                # 이번 프레임에 유효한 불로 만든 ROI
         for center, radius, is_fire in candidates:
             st = self._match(center, seen)
+
+            # 불 ROI 생성 시 기존 열화상 ROI 추가 매칭
+            if st is None and is_fire:
+                overlapping = [
+                    old for old in self.rois.values()
+                    if old.roi_id not in seen
+                    and not old.from_fire
+                    and _dist(old.center, center) <= radius
+                ]
+
+                if overlapping:
+                    st = min(
+                        overlapping,
+                        key=lambda old: _dist(old.center, center)
+                    )
+            
             if st is None:
                 st = RoiState(f"R{self._next_id}", center, radius)
                 self._next_id += 1

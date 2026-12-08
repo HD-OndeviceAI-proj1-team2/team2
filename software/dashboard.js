@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const missing = "미수신";
-const levels = {NORMAL:"정상", CHECK:"주의", WARN:"경고", DANGER:"대피"};
+const levels = {NORMAL:"정상", CHECK:"주의", WARN:"경보", DANGER:"대피"};
 const colors = {NORMAL:"var(--green)", CHECK:"var(--yellow)", WARN:"var(--yellow)", DANGER:"var(--red)"};
 const sensors = {vision:"RGB 카메라", thermal:"열화상 카메라", gas:"가스 센서"};
 const causeNames = {temp:"고온", gas:"가스", fire:"화재", timeout:"시간 초과"};
@@ -36,7 +36,10 @@ function renderMap(s, size) {
     if (!corners?.length) continue;
     const level = s.batteries?.[id];
     const color = level === "NORMAL" && !finite(s.temperatures?.[id]) ? "var(--gray)" : colors[level] ?? "var(--gray)";
-    const label = batteryName(id) + "　" + tempText(s.temperatures?.[id]);
+    const label = batteryName(id)
+      + " · " + (levels[level] ?? missing)
+      + " · " + tempText(s.temperatures?.[id]);
+
     const outline = shape("polygon", {points:corners.map(p=>p.join(",")).join(" "), fill:"none",
       stroke:color, "stroke-dasharray":"6 4"});
     shapes.push(outline, caption(corners[0][0],Math.max(15,corners[0][1]-4),label,color));

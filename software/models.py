@@ -31,6 +31,8 @@ class FrameInput:
     fires: List[FireObject]            # 클래스가 fire인 것만
     workers: int                       # 클래스가 worker인 것의 개수
     batteries: List[Battery]
+    # 작업자 Bounding Box 좌표 목록
+    worker_boxes: List[Tuple[float, float, float, float]] = field(default_factory=list)
 
 
 # ======================================================================
@@ -60,7 +62,8 @@ class HardwareCommand:
     fire_present: Optional[bool] = None         # 온도 원인 대피일 때만
     fire_points: Optional[Tuple[Point, ...]] = None   # 대피 ROI 안의 불 좌표, 없으면 None
     fire_cleared: Optional[bool] = None         # 온도 원인 대피일 때만 있던 불이 없어졌으면 True
-
+    # 주의 및 경보 단계에서 작업자 ROI 진입 여부
+    worker_in_roi: Optional[bool] = None
 
 @dataclass(slots=True)
 class Decision:

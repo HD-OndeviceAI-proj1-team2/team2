@@ -175,17 +175,19 @@ class HardwareController:
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
             self._announce("danger")
 
-        # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
-        """
-        if c.get("workers_present") is not False:
+        # ---- 작업자가 ROI 안에 있으면 부저를 더 빠르게 ----
+        self.buzzer.beep("urgent" if c.get("worker_in_roi") else "fast")
+
+        # ---- 작업자 인터록: ROI 안에 작업자가 있으면 조준·분사 안 함, 분사 중이면 바로 끔 ----
+        if c.get("worker_in_roi"):
             self.fire_since = None
             if self.state in ("카운트다운", "분사중"):
                 self.pump.off()
-                self._after_spray("작업자 있음 → 분사 중지 (작업자 인터록)")
+                self.spray_notice_done = False     # 작업자가 나간 뒤 다시 분사할 때 안내 방송부터 다시
+                self._after_spray("작업자가 ROI 안에 있음 → 워터펌프 OFF (작업자 인터록)")
             self._home()
-            self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
+            self._note("작업자가 ROI 안에 있어 조준·분사를 기다립니다.")
             return
-        """
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
         point = self._pick(c["fire_points"]) if fire else None

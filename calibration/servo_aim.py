@@ -19,6 +19,10 @@ output/output_controller.py는 loadAimCalculator()로 그 파일을 읽어 outpu
 분사표 (거리 → 펌프 세기)
   노즐은 위아래로 움직이지 않으므로 물이 떨어지는 거리는 펌프 세기로 맞춘다 (output/water_pump.py).
   시험 분사한 세기와 물이 떨어진 점까지의 거리(펌프 기준)를 모아 [[거리 cm, 세기 0~1], ...] 표를 만든다.
+
+카메라 위치 (cameraPose)
+  바닥 보정 행렬과 카메라 화각으로 카메라 렌즈의 바닥 위치·높이를 계산한다. 따로 재지 않아도 된다.
+  바닥에서 떠 있는 불꽃(불 박스 아래 끝)을 바로 아래 바닥 점으로 바꿀 때 쓴다 (output/servo.py AimCalculator.to_floor).
 """
 import json
 import math
@@ -36,6 +40,8 @@ MIN_FIT_PAIRS = 2           # 직선 맞추기에 필요한 최소 점 짝 수 (
 MIN_FIT_SPREAD_DEG = 5.0    # 점 짝들의 방향이 이만큼(°)은 퍼져 있어야 배율을 믿을 수 있음
 MIN_SPRAY_POINTS = 2        # 분사표를 만들 최소 분사 점 수 (거리가 서로 다른 것)
 SPRAY_MERGE_CM = 1.0        # 거리가 이 안으로 같은 분사 점은 세기를 평균해서 한 줄로
+CAMERA_HFOV_DEG = 66.3      # 일반 카메라(라즈베리파이 AI 카메라) 가로 화각 (°). 사양값 — 확인 필요. 카메라를 바꾸면 고칠 것
+POSE_CHECK_TOL = 0.15       # 카메라 위치 계산을 믿을지 보는 허용 오차 (바닥 x·y축이 길이 1·직각에서 벗어난 정도)
 
 
 def wrap180(angle: float) -> float:
@@ -102,6 +108,32 @@ def directionOf(params: AimParams, angle: float) -> float:
     """서보 각도 → 노즐이 가리키는 바닥 좌표계 방향 (commandFor의 반대 계산, 화면 표시용)"""
     sign = -1.0 if params.reverse else 1.0
     return wrap180(params.center_heading + sign * (angle - params.trim) / params.gain)
+
+
+def cameraPose(homography, rgb_size, hfov_deg: float = CAMERA_HFOV_DEG) -> Optional[Tuple[float, float, float]]:
+    """바닥 보정(픽셀 → 바닥 cm)으로 카메라 렌즈 위치를 계산: (바닥 x, 바닥 y, 바닥에서 높이) cm. 믿을 수 없으면 None
+
+    핀홀 카메라: 초점거리(픽셀) = (가로 픽셀 / 2) / tan(가로 화각 / 2), 광축 = 화면 가운데
+    바닥 → 픽셀 행렬 = K [r1 r2 t]  (r1·r2 = 카메라에서 본 바닥 x·y축 방향, t = 바닥 원점의 위치)
+    r1·r2는 길이 1이고 서로 직각이어야 한다. 크게 벗어나면(화각이 다르거나 A4 모서리를 잘못 찍음) None
+    """
+    w, h = float(rgb_size[0]), float(rgb_size[1])
+    f = (w / 2.0) / math.tan(math.radians(hfov_deg) / 2.0)
+    k = np.array([[f, 0.0, w / 2.0], [0.0, f, h / 2.0], [0.0, 0.0, 1.0]])
+    try:
+        m = np.linalg.inv(k) @ np.linalg.inv(np.asarray(homography, np.float64))
+        m = m / np.linalg.norm(m[:, 0])
+        if m[2, 2] < 0:                  # 바닥 원점(A4 왼쪽 위)이 카메라 앞쪽에 오도록 부호를 맞춤
+            m = -m
+        r1, r2, t = m[:, 0], m[:, 1], m[:, 2]
+        if abs(np.linalg.norm(r2) - 1.0) > POSE_CHECK_TOL or abs(float(r1 @ r2)) > POSE_CHECK_TOL:
+            return None
+        c = -np.linalg.solve(np.column_stack([r1, r2, np.cross(r1, r2)]), t)   # 렌즈 위치 (바닥 좌표)
+    except np.linalg.LinAlgError:
+        return None
+    if not np.all(np.isfinite(c)):
+        return None
+    return float(c[0]), float(c[1]), float(abs(c[2]))
 
 
 def fitAim(params: AimParams, angles: Sequence[float], floor_points) -> AimParams:
@@ -251,7 +283,8 @@ def buildAimCalculator(data: ServoAimData):
         raise ValueError("바닥 보정(A4 네 모서리)이 없습니다")
     p = data.params
     return AimCalculator(h, p.pump_x, p.pump_y, center_heading=p.center_heading, reverse=p.reverse,
-                         trim=p.trim, gain=p.gain, servo_min=p.servo_min, servo_max=p.servo_max)
+                         trim=p.trim, gain=p.gain, servo_min=p.servo_min, servo_max=p.servo_max,
+                         camera=cameraPose(h, data.rgb_size))
 
 
 def loadSprayTable(path: str) -> Optional[List[List[float]]]:

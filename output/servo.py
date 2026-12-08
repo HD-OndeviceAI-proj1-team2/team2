@@ -35,6 +35,7 @@
 #   1) 픽셀 -> 바닥 좌표(cm): 호모그래피(보정할 때 만든 3x3 행렬)로 변환
 #   2) 펌프(서보 회전축)에서 그 점까지의 방향(각도)과 거리(cm)를 계산
 #   3) 서보 가운데(0도)가 가리키는 방향을 빼서 서보 각도로 바꿈
+#   (불꽃처럼 바닥에서 떠 있는 점은 height로 높이를 주면, 카메라 위치를 이용해 바로 아래 바닥 점으로 바꿔서 조준)
 #
 #   바닥 좌표계 (보정할 때 찍은 네 점 기준)
 #     원점 = 1번 점(좌상), +x = 1번 -> 2번(우상) 방향, +y = 1번 -> 4번(좌하) 방향, 단위 cm
@@ -88,10 +89,12 @@ class AimCalculator:
       trim            : 항상 같은 쪽으로 빗나가면 조정하는 미세 보정 (도)
       gain            : 가운데는 맞는데 양옆으로 갈수록 덜/더 돌면 조정하는 배율
       servo_min/max   : 서보에 보낼 수 있는 각도 범위 (노즐이 부딪히는 곳이 있으면 좁힘)
+      camera          : 카메라 렌즈 위치 (바닥 x, 바닥 y, 바닥에서 높이) cm. 바닥 보정으로 계산
+                        (calibration/servo_aim.py cameraPose). None이면 떠 있는 점의 높이 보정을 하지 않음
     """
 
     def __init__(self, homography, pump_x, pump_y, center_heading=0.0, reverse=False,
-                 trim=0.0, gain=1.0, servo_min=MIN_ANGLE, servo_max=MAX_ANGLE):
+                 trim=0.0, gain=1.0, servo_min=MIN_ANGLE, servo_max=MAX_ANGLE, camera=None):
         # 파일 경로를 받으면 불러오고, 행렬을 받으면 그대로 씀
         if isinstance(homography, str):
             homography = np.load(homography)
@@ -113,16 +116,31 @@ class AimCalculator:
         self.gain = float(gain)
         self.servo_min = float(servo_min)
         self.servo_max = float(servo_max)
+        self.camera = None if camera is None else tuple(float(v) for v in camera)
 
-    def to_floor(self, px, py):
-        """카메라 픽셀 -> 바닥 좌표(cm). 변환할 수 없는 점(카메라 수평선 너머 등)이면 None"""
+    def to_floor(self, px, py, height=0.0):
+        """카메라 픽셀 -> 바닥 좌표(cm). 변환할 수 없는 점(카메라 수평선 너머 등)이면 None
+
+        height: 그 점이 바닥에서 떠 있는 높이 (cm). 예: 불 박스 아래 끝 = 촛불 심지 높이
+          호모그래피는 바닥 위의 점만 맞게 바꿉니다. 떠 있는 점은 카메라에서 보면 그 뒤(카메라에서 더 먼 쪽)
+          바닥 점과 겹쳐 보이므로, 카메라 쪽으로 (1 - 높이/카메라 높이)만큼 당겨 '바로 아래 바닥 점'을 구합니다.
+          카메라가 낮고 비스듬할수록 차이가 큽니다. 카메라 위치(camera)를 모르면 높이 보정 없이 계산합니다.
+        """
         v = self.h @ np.array([px, py, 1.0])
         if abs(v[2]) < 1e-9:
             return None
-        return float(v[0] / v[2]), float(v[1] / v[2])
+        x, y = float(v[0] / v[2]), float(v[1] / v[2])
+        if height and self.camera is not None:
+            cam_x, cam_y, cam_h = self.camera
+            if height >= cam_h:              # 카메라보다 높은 점은 계산할 수 없음
+                return None
+            k = 1.0 - height / cam_h
+            x, y = cam_x + (x - cam_x) * k, cam_y + (y - cam_y) * k
+        return x, y
 
-    def solve(self, px, py):
+    def solve(self, px, py, height=0.0):
         """카메라 픽셀 한 점을 맞히는 서보 각도를 계산합니다. 변환할 수 없는 점이면 None
+        height: 목표가 바닥에서 떠 있는 높이 (cm, to_floor 참고). 바닥에 있는 점이면 0
 
         돌려주는 값 (딕셔너리)
           floor        : 목표의 바닥 좌표 (x, y) cm
@@ -132,7 +150,7 @@ class AimCalculator:
           angle        : 실제로 보낼 서보 각도 (servo_min~servo_max로 제한)
           out_of_range : 서보가 돌 수 있는 범위 밖이면 True (이때 분사하면 엉뚱한 곳에 뿌림)
         """
-        floor = self.to_floor(px, py)
+        floor = self.to_floor(px, py, height)
         if floor is None:
             return None
 
@@ -159,6 +177,8 @@ class Servo(Device):
 
     aim(AimCalculator)을 넘겨주면 aim_at(px, py)로 카메라 픽셀 한 점을 향해 돌릴 수 있습니다.
     detach_sec를 넘겨주면, 움직인 뒤 그 시간(초) 동안 새 명령이 없을 때 신호를 끊어 떨림을 없앱니다.
+    분사하는 동안에는 hold(True)로 신호를 끊지 않게 하세요. 신호가 끊긴 서보는 힘이 없어서
+    물 압력·호스가 노즐을 밀면 엉뚱한 방향으로 돌아갑니다.
     """
 
     def __init__(self, pin, min_pulse=DEFAULT_MIN_PULSE, max_pulse=DEFAULT_MAX_PULSE, pin_factory=None,
@@ -193,6 +213,7 @@ class Servo(Device):
         self.lock = threading.Lock()
         self.detach_timer = None
         self.move_count = 0      # 몇 번째 명령인지. 이전 명령의 타이머가 늦게 실행돼도 무시하려고 씀
+        self.holding = False     # True면 자동으로 신호를 끊지 않음 (hold 참고)
         self._start_detach_timer()
 
     def move(self, angle):
@@ -217,10 +238,10 @@ class Servo(Device):
             self.move_count += 1
         self._start_detach_timer()
 
-    def aim_at(self, px, py):
-        """카메라 픽셀 (px, py)를 향해 노즐을 돌립니다. 예: servo.aim_at(312, 247)
+    def aim_at(self, px, py, height=0.0):
+        """카메라 픽셀 (px, py)를 향해 노즐을 돌립니다. 예: servo.aim_at(312, 247, height=2.0)
 
-        불 박스라면 '박스 아래 가운데' 점을 넘기세요. (바닥에 닿은 곳이라 바닥 좌표가 정확)
+        불 박스라면 '박스 아래 가운데' 점을 넘기고, 그 점이 바닥에서 떠 있으면(촛불 심지 등) 높이(cm)를 height로.
         계산 결과(AimCalculator.solve 참고)를 돌려줍니다. 변환할 수 없는 점이면 움직이지 않고 None.
         서보 범위 밖이면 끝 각도까지만 돌고 result["out_of_range"]가 True입니다. (부른 쪽에서 분사하지 말 것)
         """
@@ -228,7 +249,7 @@ class Servo(Device):
         if self.aim is None:
             raise RuntimeError("조준 계산기(aim)가 없습니다. Servo(..., aim=AimCalculator(...))로 만드세요.")
 
-        result = self.aim.solve(px, py)
+        result = self.aim.solve(px, py, height)
         if result is None:
             return None
 
@@ -245,6 +266,31 @@ class Servo(Device):
             self.servo.detach()
             self.angle = None
             self.attached = False
+            self.holding = False
+
+    def hold(self, on=True):
+        """분사하는 동안 노즐이 밀리지 않게 서보를 붙잡습니다. 예: servo.hold(True) → 분사 → servo.hold(False)
+
+        on=True : 자동으로 신호를 끊지 않음. 이미 끊겨 있었으면 마지막 각도로 다시 신호를 보내 힘을 줌
+        on=False: 붙잡기를 풀고, 원래대로 detach_sec 뒤에 신호를 끊음
+        같은 값으로 여러 번 불러도 됩니다. (이미 그 상태면 아무것도 하지 않음)
+        """
+        self.check_open()
+        if on:
+            self._cancel_detach_timer()
+            with self.lock:
+                if self.holding:
+                    return
+                self.holding = True
+                self.move_count += 1                 # 이미 시작된 예전 끊기 타이머가 끊지 못하게
+                if self.angle is not None and not self.attached:
+                    self.servo.angle = self.angle    # 같은 각도로 다시 신호 → 밀려 있었으면 제자리로
+                    self.attached = True
+        else:
+            with self.lock:
+                was_holding, self.holding = self.holding, False
+            if was_holding:
+                self._start_detach_timer()
 
     def status(self):
         """현재 각도를 알려 줍니다. 예: {"device": "servo", "angle": 45, "attached": True}
@@ -259,7 +305,7 @@ class Servo(Device):
     # ── 자동으로 신호 끊기 (내부용) ──────────
     def _start_detach_timer(self):
         """detach_sec 뒤에 신호를 끊도록 타이머를 다시 맞춥니다. (움직일 때마다 처음부터 다시 셈)"""
-        if self.detach_sec is None:
+        if self.detach_sec is None or self.holding:
             return
         self._cancel_detach_timer()
         self.detach_timer = threading.Timer(self.detach_sec, self._auto_detach, args=(self.move_count,))
@@ -275,6 +321,6 @@ class Servo(Device):
         """타이머 스레드에서 불립니다. 각도(self.angle)는 그대로 두고 신호만 끊습니다."""
         with self.lock:
             # 타이머를 맞춘 뒤 새 명령이 있었으면 끊지 않음 (그 명령의 타이머가 따로 있음)
-            if count == self.move_count and not self.closed and self.attached:
+            if count == self.move_count and not self.closed and self.attached and not self.holding:
                 self.servo.detach()
                 self.attached = False

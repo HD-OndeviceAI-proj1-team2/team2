@@ -11,12 +11,15 @@ cmd 딕셔너리에서 쓰는 값
   level : 0 정상, 1 주의(CHECK), 2 경보(WARN), 3 대피(DANGER)
   workers_present  : 구역에 작업자가 있으면 True. None(모름)도 '있음'으로 봄 (작업자 인터록)
   fire_present     : 불이 보이는지
-  fire_points      : 불 좌표 목록 [[x, y], ...] (일반 카메라 픽셀, 불 박스의 아래 가운데). 첫 번째를 조준
+  fire_points      : 불 좌표 목록 [[x, y], ...] (일반 카메라 픽셀, 불 박스의 아래 가운데)
+                     지금 조준 중인 불에 가장 가까운 것을 조준 (처음에는 첫 번째)
   fire_cleared     : 불이 사라졌는지
 
 서보 동작
   평상시·불이 없을 때 : 중앙(HOME_ANGLE)에서 멈춤. SERVO_DETACH_SEC 뒤 신호를 끊어 떨리지 않음
   불이 보일 때        : FIRE_CONFIRM_SEC 동안 계속 보이면 그때부터 불 쪽으로 조준 (번쩍이는 오감지 무시)
+                        조준 지점 = 불 박스 아래 가운데를 FIRE_HEIGHT_CM만큼 떠 있는 점으로 보고 바로 아래 바닥 점
+  카운트다운·분사 중  : 신호를 끊지 않고 붙잡음 (힘이 풀린 서보는 물 압력·호스에 밀려 엉뚱한 곳에 뿌림)
   불이 꺼지면         : 다시 중앙으로
 
 대피 대응 순서
@@ -54,6 +57,8 @@ HOME_ANGLE = 0               # 평상시 서보 각도 (도)
 #   카메라 픽셀 -> 바닥 cm 행렬, 펌프 위치, 서보 중앙 방향·반전·배율·트림 (tests/servo_test.py도 같은 파일 사용)
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AIM_FILE = os.path.join(PROJECT_DIR, actuators_config.AIM_CALIBRATION_FILE)
+FIRE_HEIGHT_CM = 0.0         # 불 박스 아래 끝(불꽃 아래쪽)이 바닥에서 떠 있는 높이 (cm). 촛불이면 바닥~심지 높이를 자로 잰 값
+                             # 0이면 높이 보정 없음. 카메라가 낮고 비스듬할수록 떠 있는 불을 멀리 있는 것으로 잘못 계산함
 # ---- 펌프 보정값 (직접 잰 값으로 바꾸세요. tests/water_pump_test.py와 같은 값이어야 함) ----
 SERVO_DETACH_SEC = 0.7      # 서보가 멈추고 이 시간(초)이 지나면 신호를 끊어 떨림 방지
 PUMP_PWM_HZ = None           # 펌프 PWM 주파수 (Hz). None = 켜기/끄기만 (릴레이 모듈: 항상 100%, PWM을 주면 접점 손상)
@@ -71,6 +76,13 @@ class HardwareController:
         aim = loadAimCalculator(AIM_FILE)
         if aim is None:
             print(f"    [하드웨어] 조준 보정({AIM_FILE})을 쓸 수 없어 조준·분사를 하지 않습니다. (LED·부저·환풍기는 동작)")
+        elif aim.camera is None:
+            print("    [하드웨어] 바닥 보정으로 카메라 위치를 계산할 수 없어 불 높이 보정을 하지 않습니다. "
+                  "(calibration/servo_aim.py CAMERA_HFOV_DEG·바닥 보정 확인)")
+        else:
+            cx, cy, ch = aim.camera
+            print(f"    [하드웨어] 조준: 카메라 렌즈 위치(바닥 보정으로 계산) ({cx:.1f}, {cy:.1f}) cm, 높이 {ch:.1f} cm"
+                  f" · 불 높이 보정 {FIRE_HEIGHT_CM:g} cm")
         spray_table = loadSprayTable(AIM_FILE)
         if spray_table is None:
             spray_table = SPRAY_TABLE
@@ -95,6 +107,7 @@ class HardwareController:
         self.t0 = 0.0                # 카운트다운 시작 시각
         self.last_count = None       # 마지막으로 출력한 카운트다운 숫자
         self.fire_since = None       # 불이 계속 보이기 시작한 시각 (조준 시작 확인용)
+        self.target = None           # 지금 조준 중인 불 좌표 (불이 여러 개일 때 같은 불을 계속 따라가려고)
         self.spray_count = 0         # 이번 대피에서 분사한 횟수
         self.last_note = None        # 마지막으로 출력한 안내 (같은 안내를 0.5초마다 반복 출력하지 않으려고)
 
@@ -175,11 +188,12 @@ class HardwareController:
         """
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
-        point = c["fire_points"][0] if fire else None
+        point = self._pick(c["fire_points"]) if fire else None
 
         # ---- 불 없음 → 펌프 OFF, 서보 중앙 ----
         if not fire:
             self.fire_since = None
+            self.target = None
             if self.state == "분사중":
                 self.pump.off()
                 self._after_spray("불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
@@ -208,21 +222,23 @@ class HardwareController:
             result = self._aim(point)
             if result is None:
                 return
+            self.servo.hold(True)        # 분사가 끝날 때까지 서보를 붙잡음 (힘이 풀리면 물 압력·호스에 노즐이 밀림)
             self.t0, self.last_count = now, None
             if self.spray_notice_done:                     # 이번 대피에서 이미 안내함 → 안내 없이
                 self.wait_sec = RESPRAY_WAIT_SEC
-                msg = f"불 {point} 조준 (거리 {result['distance']:.0f} cm), 안내 생략 → {RESPRAY_WAIT_SEC}초 후 분사"
+                msg = f"{self._where(point, result)} 조준, 안내 생략 → {RESPRAY_WAIT_SEC}초 후 분사"
             else:                                          # 첫 분사 → 안내 방송 요청
                 self.wait_sec = COUNTDOWN_SEC
                 if self.speaker is not None:
                     self.speaker.request_once("spray")
-                msg = f"불 {point} 조준 (거리 {result['distance']:.0f} cm), 분사 안내 시작 후 {COUNTDOWN_SEC}초 뒤 분사"
+                msg = f"{self._where(point, result)} 조준, 분사 안내 시작 후 {COUNTDOWN_SEC}초 뒤 분사"
             self._go("카운트다운", msg)
 
         # ---- 카운트다운 (불이 움직이면 계속 조준) ----
         elif self.state == "카운트다운":
             result = self._aim(point)
             if result is None:
+                self.servo.hold(False)
                 self._go("경보중", "조준할 수 없음 → 카운트다운 취소")
                 return
 
@@ -241,7 +257,7 @@ class HardwareController:
                 if self.pump.on(power):
                     self.spray_count += 1
                     self._go("분사중", f"워터펌프 ON {self.pump.power * 100:.0f}% "
-                                      f"(거리 {result['distance']:.0f} cm, {self.spray_count}/{SPRAY_MAX_COUNT}회)")
+                                      f"({self._where(point, result)}, {self.spray_count}/{SPRAY_MAX_COUNT}회)")
 
         # ---- 분사 중 ----
         elif self.state == "분사중":
@@ -272,6 +288,7 @@ class HardwareController:
             except Exception as e:
                 print(f"    [하드웨어] {name} 끄기 실패: {e}")
         self.fire_since = None
+        self.target = None
 
     def close(self):
         """프로그램을 끝낼 때 부름. 모든 장치를 끄고 핀을 반납합니다. (펌프가 가장 먼저)"""
@@ -289,7 +306,7 @@ class HardwareController:
         if self.servo.aim is None:
             self._note("조준 보정 파일이 없어 조준할 수 없습니다. (python -m calibration.servo_aim_web)")
             return None
-        result = self.servo.aim_at(point[0], point[1])
+        result = self.servo.aim_at(point[0], point[1], height=FIRE_HEIGHT_CM)
         if result is None:
             self._note(f"불 {point}를 바닥 좌표로 바꿀 수 없습니다.")
             return None
@@ -297,15 +314,33 @@ class HardwareController:
             # 서보는 끝 각도까지 돌아 있지만, 엉뚱한 곳에 뿌리게 되므로 분사하지 않음
             self._note(f"불 {point}가 서보 범위 밖 (필요 {result['command']:+.0f}°) → 분사 안 함")
             return None
+        self.target = point
         return result
 
+    def _pick(self, points):
+        """조준할 불 하나 고르기. 여러 개면 지금 조준 중인 불에 가장 가까운 것 (처음이면 첫 번째)
+        카메라가 주는 순서는 프레임마다 바뀔 수 있어서, 늘 첫 번째를 쓰면 서보가 두 불 사이를 왔다 갔다 함.
+        조준 중인 불이 꺼져 목록에서 빠지면 남은 불 중 가까운 것으로 자연스럽게 넘어감"""
+        if self.target is None or len(points) == 1:
+            return points[0]
+        tx, ty = self.target
+        return min(points, key=lambda p: (p[0] - tx) ** 2 + (p[1] - ty) ** 2)
+
     def _home(self):
-        """서보를 중앙으로. 이미 중앙이면 다시 보내지 않음 (매번 보내면 신호가 안 끊겨 떨림)"""
+        """서보를 중앙으로 (붙잡기도 풂). 이미 중앙이면 다시 보내지 않음 (매번 보내면 신호가 안 끊겨 떨림)"""
+        self.servo.hold(False)
         if self.servo.angle != HOME_ANGLE:
             self.servo.move(HOME_ANGLE)
 
+    @staticmethod
+    def _where(point, r):
+        """로그용: 불 픽셀 → 조준한 바닥 점·거리·서보 각도 (빗나가면 이 값을 실제 촛불 위치와 비교)"""
+        return (f"불 ({point[0]:.0f}, {point[1]:.0f}) px → 바닥 ({r['floor'][0]:.1f}, {r['floor'][1]:.1f}) cm, "
+                f"거리 {r['distance']:.0f} cm, 서보 {r['angle']:+.1f}°")
+
     def _after_spray(self, msg):
         """분사가 끝난 뒤: 횟수가 남았으면 경보중(불이 남아 있으면 다시 확인·카운트다운), 다 썼으면 분사한도"""
+        self.servo.hold(False)
         self.fire_since = None
         if self.spray_count >= SPRAY_MAX_COUNT:
             self._home()

@@ -136,7 +136,7 @@ buzzer:
 speaker:
   # 안내 방송 음성 파일. 확인 필요: 스피커 연결 방식(3.5mm·USB)과 재생 명령(aplay 등)
   check_file: source/01_Check_Battery.mp3
-  warning_file: source/02_Warning_Battery_v2.mp3     # 경고: 관리자 확인 방송
+  warning_file: source/02_Warn_Battery_v2.mp3     # 경고: 관리자 확인 방송
   danger_file: source/03_Danger_Alert.mp3             # 대피 방송
   WaterPump_notice_file: source/03_WaterPump_Warning.mp3     # "5초 뒤 물 분사, 피하세요"
   fix_notice_file: source/04_Please_Fix_Part.mp3

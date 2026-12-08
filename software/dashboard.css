@@ -3,6 +3,7 @@
   --bg:#0b111a; --panel:#141e2a; --inset:#0e1722; --line:#334155;
   --text:#edf2f7; --muted:#a4b3c5; --gray:#94a3b8;
   --green:#4ade80; --yellow:#facc15; --red:#FF2020; --blue:#60a5fa;
+  --aim:#f0abfc;   /* 서보 조준선·조준점 */
 }
 * { box-sizing:border-box }
 [hidden] { display:none !important }
@@ -31,21 +32,23 @@ h2 small,.metricTitle small { color:var(--muted); font-size:.8em }
 #zones .needCheck { animation:blink 1.2s steps(1,end) infinite }
 @media(prefers-reduced-motion:reduce) { #zones .needCheck { animation:none } }
 .viewport:has(#zones:empty) #noFrame { bottom:50%; left:50%; transform:translate(-50%,50%); background:transparent }
-.sidebar { display:grid; gap:clamp(8px,.85vw,16px); grid-template-rows:auto auto auto minmax(0,1fr); min-height:0 }
+.sidebar { display:grid; gap:clamp(8px,.85vw,16px); grid-template-rows:auto auto auto minmax(0,1fr) auto; min-height:0 }
+/* 계측·현재 상태 박스는 시안대로 10% 작게 (글자·여백은 em, 큰 숫자·램프는 아래 clamp 값에 반영) */
+#measure,#stage { font-size:.9em }
 .sidebar .panel { padding:.65em .8em }
 .sidebar h2 { margin-bottom:.36em }
 .metrics,.devices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45em }
 .metrics>div { padding:.6em .7em; background:var(--inset); border:1px solid var(--accent,var(--gray)); border-radius:4px }
 .metricTitle,.metrics p { color:var(--muted) }
 .metricTitle small,.metrics strong { color:var(--accent,var(--gray)) }
-.metrics strong { display:block; font-size:clamp(30px,3.25vw,68px); margin:.17em 0; line-height:1.05 }
+.metrics strong { display:block; font-size:clamp(27px,2.93vw,61px); margin:.17em 0; line-height:1.05 }
 .metrics strong small { font-size:.38em }
 .metrics p { font-size:.78em; margin:0 }
 #stage { --accent:var(--gray); border:2px solid var(--accent) }
 .stageLine { border-bottom:1px solid var(--line); padding-bottom:.45em; margin-bottom:.4em }
-.stageLine strong { font-size:clamp(38px,3.85vw,78px); color:var(--accent); line-height:1.1 }
+.stageLine strong { font-size:clamp(34px,3.47vw,70px); color:var(--accent); line-height:1.1 }
 .lamps { display:flex; gap:clamp(8px,1.5vw,28px); margin-right:.5em }
-.lamps i { width:clamp(22px,2.9vw,54px); aspect-ratio:1; border-radius:50%; border:1px solid #485566; background:#202a35 }
+.lamps i { width:clamp(20px,2.6vw,49px); aspect-ratio:1; border-radius:50%; border:1px solid #485566; background:#202a35 }
 .lamps i.on { background:var(--accent); border-color:var(--accent) }
 #stage:is([data-level=CHECK],[data-level=DANGER]) .lamps i.on { animation:blink 1.2s steps(1,end) infinite }
 @keyframes blink { 50% { opacity:.2 } }
@@ -56,6 +59,24 @@ h2 small,.metricTitle small { color:var(--muted); font-size:.8em }
 #action { background:#202b38; border-radius:4px; text-align:center; padding:.35em; font-weight:bold; color:var(--accent) }
 #stage[data-level=DANGER] #action { background:#b90000; color:#fff }
 .devices { margin:0; font-size:.92em }
+/* 관리자 확인 · 배터리 상태 */
+#batteryPanel { --accent:var(--gray); border:2px solid var(--accent) }
+#checkCount { font-size:.8em; padding:.15em .6em; border-radius:3px; background:var(--accent); color:#0b111a }
+.bList { display:grid; gap:.35em }
+.bList .empty { margin:0; color:var(--muted); font-size:.9em }
+.bRow { display:grid; grid-template-columns:4em 4.6em 1fr auto; align-items:center; gap:.6em; padding:.35em .6em;
+  background:#202c3a; border-radius:4px; border-left:4px solid var(--c,var(--gray)); font-size:.92em }
+.bRow .t { font-variant-numeric:tabular-nums; font-weight:bold; color:var(--c,var(--muted)) }
+.bar { position:relative; height:.55em; background:var(--inset); border-radius:3px; overflow:hidden }
+.bar i { position:absolute; inset:0 auto 0 0; width:var(--w,0); background:var(--c,var(--gray)) }
+.bar:after { content:""; position:absolute; top:0; bottom:0; left:var(--limit,50%); border-left:1px dashed var(--muted) }  /* 경고 기준선 */
+.tag { font-size:.82em; font-weight:bold; padding:.12em .5em; border-radius:3px; white-space:nowrap;
+  color:var(--c,var(--muted)); border:1px solid var(--c,var(--line)) }
+.tag.need { background:var(--c); color:#0b111a }
+.adminLine { display:flex; justify-content:space-between; align-items:center; gap:.6em; margin-top:.45em; padding:.35em .6em;
+  border-radius:4px; background:color-mix(in srgb,var(--admin,var(--gray)) 12%,transparent); font-size:.85em }
+.adminLine span { color:var(--admin,var(--muted)); font-weight:bold }
+.adminLine small { color:var(--muted); text-align:right }
 .devices div { background:#202c3a; padding:.35em .65em; border-radius:4px; gap:.4em }
 dd { margin:0; color:var(--muted) }
 .logScroll { overflow:auto; flex:1; min-height:0; scrollbar-color:#64748b #253243 }

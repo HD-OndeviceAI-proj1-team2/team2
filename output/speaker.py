@@ -79,6 +79,14 @@ class Speaker(Device):
             self._started.pop(name, None)          # started_at(name)이 이번 요청 기준이 되도록
             self._queue.append(name)
 
+    def set_repeat(self, name):
+        """반복 방송의 '다음 차례'에 틀 방송만 바꿈.
+        지금 나오는 방송은 끊지 않고, 10초 간격(시작 시각 기준)도 그대로 유지."""
+        self.check_open()
+        with self._lock:
+            if self._repeat is not None:     # 정상(반복 없음)일 때는 무시
+                self._repeat = name
+
     def started_at(self, name):
         """그 방송이 마지막으로 시작된 시각(time.monotonic). 아직 시작 안 했으면 None"""
         with self._lock:

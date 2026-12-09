@@ -57,6 +57,10 @@ ROOT_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT_DIR / "config.yaml"
 
 RETRY_SEC = 1.0         # 센서 연결·읽기에 실패하면 이만큼 쉬고 다시 시도 (판단 기준값 아님)
+THERMAL_RETRY_WAIT_SEC = 0.05  # 열화상 읽기 오류 한 번 뒤 다시 읽기까지 쉬는 시간 (판단 기준값 아님)
+THERMAL_REOPEN_AFTER = 5 # 열화상 읽기 오류가 이 횟수만큼 '연속'으로 나야 연결을 끊고 다시 연다 (판단 기준값 아님)
+                         # MLX90640은 I2C가 느리거나 CPU가 바쁘면 "Too many retries"가 가끔 나는데, 바로 다시 읽으면 된다.
+                         # 한 번 날 때마다 다시 열면(EEPROM 읽기·보정값 계산) 2~3초씩 미수신이 된다.
 stop_ev = threading.Event()
 
 
@@ -197,23 +201,32 @@ class SensorHub:
 
 
 def thermal_thread(hub: SensorHub, camera: ThermalCamera) -> None:
-    """열화상 전체 픽셀 [행][열] (℃)을 계속 읽어 hub에 넣음. 연결이 안 되면 RETRY_SEC마다 다시 시도"""
+    """열화상 전체 픽셀 [행][열] (℃)을 계속 읽어 hub에 넣음.
+
+    읽기 오류 한 번은 연결을 유지한 채 바로 다시 읽는다 (마지막 정상 값은 fault_sec까지 유효).
+    THERMAL_REOPEN_AFTER번 연속 실패하거나 연결 자체가 안 되면 끊고 RETRY_SEC 뒤 다시 연다."""
+    fails = 0
     try:
         while not stop_ev.is_set():
             try:
                 camera.open()
-                hub.set_thermal(camera.read())
-            except ValueError as e:
-                hub.set_error(
-                    "thermal",
-                    f"열화상 읽기 오류: {e}"
-                )
-                stop_ev.wait(0.1)
             except Exception as e:
-                hub.invalidate(
-                    "thermal",
-                    f"열화상 오류: {e}"
-                )
+                print(f"[THERMAL] 연결 실패: {type(e).__name__}: {e}")
+                hub.invalidate("thermal", f"열화상 연결 오류: {e}")
+                stop_ev.wait(RETRY_SEC)
+                continue
+            try:
+                hub.set_thermal(camera.read())
+                fails = 0
+            except Exception as e:
+                fails += 1
+                print(f"[THERMAL] 읽기 오류 {fails}회 연속: {type(e).__name__}: {e}")
+                hub.set_error("thermal", f"열화상 읽기 오류: {e}")
+                if fails < THERMAL_REOPEN_AFTER:
+                    stop_ev.wait(THERMAL_RETRY_WAIT_SEC)
+                    continue
+                hub.invalidate("thermal", f"열화상 오류 {fails}회 연속: {e}")
+                fails = 0
                 try:
                     camera.close()
                 except Exception:
@@ -268,7 +281,7 @@ def vision_thread(
                 except Exception as e:
                     print(f"[WEB] 영상 전송 오류: {e}")
                 if not data["valid"]:
-                    stop_ev.wait(0.05)
+                    stop_ev.wait(THERMAL_RETRY_WAIT_SEC)
             except Exception as e:
                 print(f"[RGB 오류 원인] {type(e).__name__}: {e}")
 

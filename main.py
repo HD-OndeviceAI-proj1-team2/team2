@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import sys
 import threading
 import time
@@ -63,6 +65,39 @@ stop_ev = threading.Event()
 def load_config() -> dict:
     with open(CONFIG_PATH, encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def _onStopSignal(signum, frame) -> None:
+    """kill(SIGTERM)·터미널 끊김(SIGHUP, SSH 창 닫힘)도 Ctrl+C처럼 처리.
+    그냥 두면 파이썬이 finally 없이 바로 죽어서, 분사 중이었다면 펌프가 켜진 채 남을 수 있음 (REQ-038)"""
+    if signum == getattr(signal, "SIGHUP", None):
+        sys.stdout = sys.stderr = open(os.devnull, "w")   # 끊긴 터미널에 출력하다 오류로 종료 처리가 멈추지 않게
+    raise KeyboardInterrupt
+
+
+def _saveTerminal():
+    """시작할 때 터미널 설정을 저장하고, 되돌리는 함수를 돌려줌.
+    재생 프로그램 등이 터미널 설정을 바꾼 채 죽어도 종료 후 키 입력이 먹통이 되지 않게 함.
+    터미널이 아니거나 리눅스가 아니면(노트북 시험) 아무것도 하지 않음"""
+    try:
+        import termios                      # 리눅스 전용
+        fd = sys.stdin.fileno()
+        if not os.isatty(fd):
+            return lambda: None
+        saved = termios.tcgetattr(fd)
+    except Exception:
+        return lambda: None
+
+    def restore() -> None:
+        try:
+            old = signal.signal(signal.SIGTTOU, signal.SIG_IGN)   # 백그라운드 실행 중이어도 멈추지 않게
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            finally:
+                signal.signal(signal.SIGTTOU, old)
+        except Exception:
+            pass
+    return restore
 
 
 def load_batteries(conv: ThermalToRgb) -> list:
@@ -366,6 +401,10 @@ def to_hw_dict(cmd: HardwareCommand) -> dict:
 # ======================================================================
 def main() -> None:
     stop_ev.clear()
+    restore_terminal = _saveTerminal()
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):   # SIGHUP은 리눅스에만 있음
+        if sig is not None:
+            signal.signal(sig, _onStopSignal)
 
     # ------------------------------------------------------------------
     # 1. YAML 설정 불러오기
@@ -746,6 +785,7 @@ def main() -> None:
             web.shutdown()
             web.server_close()
 
+        restore_terminal()
         print("[MAIN] 종료 처리 완료")
 
 if __name__ == "__main__":

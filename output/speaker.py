@@ -145,7 +145,9 @@ class Speaker(Device):
             self.error = f"방송 파일 설정 없음: {name}"
             return
         try:
-            self._proc = subprocess.Popen(self.player + [path],
+            # stdin을 터미널과 끊음 (예방): mpg123은 터미널을 감지하면 키보드 조작 모드(스페이스=일시정지, q=끝)를 켤 수 있음.
+            # 방송은 터미널 입력을 쓸 일이 없으므로 처음부터 넘기지 않음
+            self._proc = subprocess.Popen(self.player + [path], stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self._playing = name
             print(f"    [스피커] 방송: {name}")

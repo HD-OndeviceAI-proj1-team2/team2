@@ -464,7 +464,8 @@ def main() -> None:
         sp = cfg["speaker"]
         speaker = Speaker(
             files={"check": sp["check_file"], "warn": sp["warning_file"], "danger": sp["danger_file"],
-                   "spray": sp["WaterPump_notice_file"], "fault": sp["fix_notice_file"]},
+                   "spray": sp["WaterPump_notice_file"], "fault": sp["fix_notice_file"],
+                   "warn_roi": sp["roi_worker_file"]},
             player=sp.get("player"), repeat_sec=sp.get("repeat_sec"), sink_keyword=sp.get("sink_keyword"))
         hw = HardwareController(speaker=speaker)
 

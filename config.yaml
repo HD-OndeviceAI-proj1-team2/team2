@@ -143,6 +143,7 @@ speaker:
   repeat_sec: 10             # 같은 방송을 몇 초마다 반복할지 (null = 한 번만)
   player: [mpg123, -q, -o, pulse, -b, "1024"]   # 위 ③ 시험 결과에 맞춰
   sink_keyword: bluez                            # 유선 스피커로 바꾸면 null
+  roi_worker_file: source/02_Warn_ROI.mp3    # 주의·경고 중 ROI 안에 작업자가 겹칠 때 반복 방송
 
 
 # ---------------------------------------------------------------------

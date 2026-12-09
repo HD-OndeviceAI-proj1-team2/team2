@@ -53,6 +53,7 @@ function renderMap(s, size) {
   }
   renderBatteryCheck(checks);
   for (const r of s.rois ?? []) {
+    if (r.extinguished) continue;   // ← 추가: 진화된 불의 ROI는 화면에 안 그림
     const [x,y] = r.center, color = colors[r.level] ?? "var(--gray)";
     const label = r.roi_id + " " + tempText(r.temp);
     const circle = shape("circle", {cx:x,cy:y,r:r.radius,fill:color,"fill-opacity":0.09,

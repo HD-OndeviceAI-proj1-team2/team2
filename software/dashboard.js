@@ -246,6 +246,7 @@ function renderDevices(s) {
     el(id).style.color = value === true ? colors.NORMAL : "";
   }
   el("speaker").textContent = devices.speaker ?? missing;
+  el("speaker").style.color = devices.speaker === "● ON" ? colors.NORMAL : "";
   el("sensors").replaceChildren(...Object.entries(sensors).map(([id,name]) => {
     const span = document.createElement("span");
     const known = Object.hasOwn(s.sensors ?? {},id);

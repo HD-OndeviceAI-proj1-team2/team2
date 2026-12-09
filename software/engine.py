@@ -152,6 +152,8 @@ class SafetyEngine:
             if now < self._reset_hold_until:
                 level, causes = Level.NORMAL, ()
                 hw = HardwareCommand(level, causes)
+                rois, batteries = [], {k: Level.NORMAL for k in batteries}   # ← 추가: 웹에 ROI 안 보냄, 배터리도 정상
+                temp_level = gas_level = Level.NORMAL
             else:
                 self._reset_hold_until = None
 

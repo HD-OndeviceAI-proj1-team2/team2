@@ -98,6 +98,9 @@ class DashboardFeed:
             )
         timers = [r.warn_since for r in decision.rois if r.warn_since is not None]
         buzzer = hw.buzzer.status()
+        if hw.speaker is not None:
+            sp = hw.speaker.status()
+            speaker = "오류" if sp["error"] else "● ON" if sp["playing"] else "● OFF"
         status.update(
             workers=frame.workers if faults["vision"] is None else None,
             sensors=sensors, temperatures=temperatures,

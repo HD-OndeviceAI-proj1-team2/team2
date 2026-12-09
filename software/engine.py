@@ -38,6 +38,7 @@ class SafetyEngine:
         self.roi = RoiManager(cfg)
         self._gas_danger_latched = False
         self._in_temp_danger = False        # 팝업을 대피 진입 때 한 번만 띄우기 위함
+        self._reset_hold_until: Optional[float] = None   # ← 추가: 리셋 후 정상 유지 끝나는 시각
         self._clear_fire_state()
 
     def _clear_fire_state(self) -> None:
@@ -72,6 +73,7 @@ class SafetyEngine:
             self._gas_danger_latched = False
             self._in_temp_danger = False
             self._clear_fire_state()
+            self._reset_hold_until = now + self.cfg.RESET_HOLD_SEC
             events.append({"type": "reset"})
             # output에 전달 필요
 
@@ -144,6 +146,14 @@ class SafetyEngine:
             )
         else:
             hw = HardwareCommand(level, causes)
+
+        # ROI·타이머 판단은 그대로 계속하고, 전체 단계와 하드웨어 명령만 정상으로 덮어씀
+        if self._reset_hold_until is not None:
+            if now < self._reset_hold_until:
+                level, causes = Level.NORMAL, ()
+                hw = HardwareCommand(level, causes)
+            else:
+                self._reset_hold_until = None
 
         return Decision(level, causes, temp_level, gas_level, rois, batteries, hw, events)
 

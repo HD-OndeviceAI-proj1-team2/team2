@@ -34,6 +34,9 @@ class Config:
     ROI_MATCH_PX: float = 60.0         # 이전 ROI 중심과 이 거리 안이면 같은 ROI (id·타이머 유지)
     MIN_BLOB_PIXELS: int = 2           # 이보다 작은 픽셀 덩어리는 잡음
 
+     # ---- 리셋 ----
+    RESET_HOLD_SEC: float = 2.0        # 리셋 버튼 후 이 시간 동안 전체 단계를 정상으로 보냄 (하드웨어 정지·초기화)
+    
     # ---- 불 없어짐 ----
     FIRE_GONE_SEC: float = 1.0         # 대피 중 불이 이 시간 이상 연속으로 안 보이면 '불 없어짐'
                                        # (0.5초 주기면 2프레임. 한 프레임 놓친 걸로 꺼지지 않게)

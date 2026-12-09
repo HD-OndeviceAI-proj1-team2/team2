@@ -46,7 +46,7 @@ class ControlRoomBoard:
             "gas": gas,
             "rois": [{"roi_id": r.roi_id, "center": r.center, "radius": r.radius,
                       "temp": round(r.max_temp, 1), "level": r.level.name,
-                      "from_fire": r.from_fire, "reason": r.reason} for r in d.rois if r.level >= Level.WARN],
+                      "from_fire": r.from_fire, "reason": r.reason, "extinguished": r.extinguished} for r in d.rois if r.level >= Level.WARN],
             "batteries": {str(k): v.name for k, v in d.batteries.items()},
             "check_batteries": [k for k, v in d.batteries.items() if v == Level.CHECK],
             "updated": time.time(),

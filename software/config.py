@@ -17,15 +17,16 @@ class Config:
     T_WARN: float = 50.0
     T_DANGER: float = 70.0
     T_FIRE: float = 60.0          # 불 객체 위치 온도가 이보다 높으면 '불' → 대피, 낮으면 오감지
-    WARN_OFFSET: float = 10.0     # 경보 추적: T_WARN - 이 값보다 낮아지면 CHECK, 10초 뒤에도 이상이면 대피
-    WARN_TRACK_SEC: float = 10.0  # 경보 ROI 추적 시간 (시연용 10초)
+    WARN_OFFSET: float = 2.0      # 경보 추적 기준 온도 = T_WARN - 이 값 (50 - 2 = 48℃)
+                                  #   WARN_TRACK_SEC 전에 48℃ 아래로 내려가면 CHECK, 그 뒤에도 48℃ 이상이면 대피
+    WARN_TRACK_SEC: float = 90.0  # 경보 ROI 추적 시간 (시연용 1분 30초)
 
     # ---- 가스 (센서 단위 그대로, 예시값) ----
     GAS_DANGER: float = 200.0
 
     WARN_HOLD_SEC: float = 1.0
     FIRE_HOLD_SEC: float = 1.0
-    GAS_WARMUP_SEC: float = 180.0
+    GAS_WARMUP_SEC: float = 10.0       # (현재 코드에서 안 씀: main.py는 config.yaml gas.warmup_sec을 씀)
 
     # ---- ROI (RGB 좌표 px) ----
     ROI_RADIUS_PX: float = 60.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름

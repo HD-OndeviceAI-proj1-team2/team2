@@ -24,7 +24,9 @@ cmd 딕셔너리에서 쓰는 값
 
 대피 대응 순서
   대피 진입 → 빨간 LED 깜빡임·부저 빠르게·환풍기 ON
-  불이 FIRE_CONFIRM_SEC 이상 보임 → 서보 조준 → 분사 안내 시작 후 COUNTDOWN_SEC 뒤 펌프 ON (거리에 맞는 세기)
+  불이 FIRE_CONFIRM_SEC 이상 보임 → 서보 조준 → 분사 안내 방송("…5, 4, 3, 2, 1")이 끝나는 순간
+    (+ SPRAY_AFTER_NOTICE_SEC) 펌프 ON (거리에 맞는 세기)
+    스피커가 없거나 방송을 못 틀었으면 조준(또는 방송 시도) 뒤 COUNTDOWN_SEC에 펌프 ON
   분사 중 불이 움직이면 다시 조준하고 세기도 거리에 맞게 바꿈
   불 꺼짐 → 펌프 OFF, 서보 중앙 (LED·부저·환풍기는 대피 유지)
   분사 전에 취소됨(불 꺼짐·조준 불가) → 나오던 분사 안내도 끊음. 불이 다시 보이면 안내부터 다시
@@ -46,12 +48,18 @@ cmd 딕셔너리에서 쓰는 값
 """
 
 import os
+import threading
 import time
 
 from calibration.servo_aim import loadAimCalculator, loadSprayTable
 from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
 
-COUNTDOWN_SEC = 15           # 첫 분사: 분사 안내 방송이 '시작'된 뒤 분사까지 (방송 약 12초 + 여유 3초)
+# 첫 분사 시각 = 분사 안내 방송(03_WaterPump_Warning.mp3)이 '끝난' 순간 + SPRAY_AFTER_NOTICE_SEC
+#   방송 안의 "5, 4, 3, 2, 1" 카운트다운과 맞추려고 방송 길이를 숫자로 적지 않고, 재생이 실제로 끝난 순간을 기준으로 함
+#   (방송 파일을 바꿔도 다시 맞출 필요 없음)
+SPRAY_AFTER_NOTICE_SEC = 0.0 # 방송이 끝난 뒤 분사까지 더 기다릴 시간 (초, 0 이상). 블루투스 지연으로 소리가 늦게 끝나면 늘림
+NOTICE_TIMEOUT_SEC = 30.0    # 안전장치: 분사 안내가 이 시간(초)이 지나도 안 끝나면(재생 프로그램 멈춤) 그냥 분사
+COUNTDOWN_SEC = 12           # 방송을 못 할 때(스피커 없음·재생 실패)만 씀: 조준(또는 방송 시도) 뒤 분사까지 (방송 길이 약 12초)
 RESPRAY_WAIT_SEC = 0         # 같은 대피 중 실제로 분사한 뒤의 재분사: 조준 뒤 분사까지 (안내 방송 없음)
 FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
 FIRE_UNKNOWN_GRACE_SEC = 2.0 # 카운트다운·분사 중 센서가 잠깐 무효(불 '모름')여도 이 시간(초)까지는 그대로 유지
@@ -125,7 +133,15 @@ class HardwareController:
         self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
         
         self.speaker = speaker       # None이면 방송 없이 지금처럼 동작
-        self.wait_sec = COUNTDOWN_SEC    # 이번 카운트다운에서 기다릴 시간
+        self.wait_sec = COUNTDOWN_SEC    # 이번 카운트다운에서 기다릴 시간 (방송이 없을 때)
+        self.with_notice = False         # 이번 카운트다운이 분사 안내 방송을 기다리는지 (재분사면 False)
+        self.aim_result = None           # 카운트다운 중 마지막 조준 결과 (분사 타이머가 펌프 세기에 씀)
+        self.aim_point = None
+        self.spray_at = None             # 분사 예정 시각 (time.monotonic). 아직 모르면 None
+        self._timer = None               # 분사 예정 시각에 정확히 펌프를 켜는 타이머
+        self._lock = threading.RLock()   # update()와 타이머·방송 끝 알림(다른 스레드)이 동시에 상태를 바꾸지 않게
+        if self.speaker is not None:
+            self.speaker.add_finish_listener(self._onNoticeEnd)
         self.unknown_since = None        # 카운트다운·분사 중 불이 '모름'(센서 무효)이 된 시각 (유예 계산용)
 
         self.roi_worker = None           # 마지막으로 반영한 'ROI에 작업자 있음' 값 (바뀔 때만 방송 교체)
@@ -133,10 +149,15 @@ class HardwareController:
     # ------------------------------------------------------------------
     def handle_command(self, cmd: dict):
         """판단 코드가 부름. 값만 저장하고 바로 끝남."""
-        self.cmd = cmd
+        with self._lock:
+            self.cmd = cmd
 
     def update(self):
         """메인 루프가 0.5초마다 부름."""
+        with self._lock:
+            self._update()
+
+    def _update(self):
         c, now = self.cmd, time.monotonic()
 
         level = c.get("level", 0)
@@ -246,15 +267,20 @@ class HardwareController:
                 return
             self.servo.hold(True)        # 분사가 끝날 때까지 서보를 붙잡음 (힘이 풀리면 물 압력·호스에 노즐이 밀림)
             self.t0, self.last_count = now, None
+            self.aim_result, self.aim_point = result, point
+            self._cancel_timer()
             if self.spray_count > 0:                       # 이번 대피에서 실제로 분사한 적 있음 → 안내 없이
-                self.wait_sec = RESPRAY_WAIT_SEC
+                self.with_notice, self.wait_sec = False, RESPRAY_WAIT_SEC
                 msg = f"{self._where(point, result)} 조준, 안내 생략 → {RESPRAY_WAIT_SEC}초 후 분사"
-            else:                                          # 첫 분사(분사 전에 취소된 경우 포함) → 안내 방송 요청
-                self.wait_sec = COUNTDOWN_SEC
-                if self.speaker is not None:
-                    self.speaker.request_once("spray")
-                msg = f"{self._where(point, result)} 조준, 분사 안내 시작 후 {COUNTDOWN_SEC}초 뒤 분사"
+            elif self.speaker is not None:                 # 첫 분사(분사 전에 취소된 경우 포함) → 안내 방송 요청
+                self.with_notice, self.wait_sec = True, COUNTDOWN_SEC
+                self.speaker.request_once("spray")
+                msg = f"{self._where(point, result)} 조준, 분사 안내 방송이 끝나는 순간 분사"
+            else:                                          # 스피커 없음 → 조준 뒤 COUNTDOWN_SEC
+                self.with_notice, self.wait_sec = False, COUNTDOWN_SEC
+                msg = f"{self._where(point, result)} 조준, 스피커 없음 → {COUNTDOWN_SEC}초 후 분사"
             self._go("카운트다운", msg)
+            self._countdown(now)
 
         # ---- 카운트다운 (불이 움직이면 계속 조준) ----
         elif self.state == "카운트다운":
@@ -265,21 +291,8 @@ class HardwareController:
                 self._go("경보중", "조준할 수 없음 → 카운트다운 취소")
                 return
 
-            started = self._spray_notice_started()
-            if started is None:
-                self._note("분사 안내 방송 대기 중 (대피 방송이 끝나면 시작)")
-                return
-
-            left = self.wait_sec - int(now - started)      # ← COUNTDOWN_SEC → self.wait_sec
-            if left > 0 and left != self.last_count:
-                print(f"    [카운트다운] {left}")
-                self.last_count = left
-            if now - started >= self.wait_sec:             # ← COUNTDOWN_SEC → self.wait_sec
-                power = self.pump.power_for(result["distance"])
-                if self.pump.on(power):
-                    self.spray_count += 1
-                    self._go("분사중", f"워터펌프 ON {self.pump.power * 100:.0f}% "
-                                      f"({self._where(point, result)}, {self.spray_count}/{SPRAY_MAX_COUNT}회)")
+            self.aim_result, self.aim_point = result, point
+            self._countdown(now)
 
         # ---- 분사 중 ----
         elif self.state == "분사중":
@@ -298,7 +311,12 @@ class HardwareController:
     # ------------------------------------------------------------------
     def all_off(self):
         """모든 장치를 끄고 서보는 중앙으로. 한 장치에서 오류가 나도 나머지는 계속 끔 (펌프가 가장 먼저)."""
+        with self._lock:
+            self._all_off()
+
+    def _all_off(self):
         for name, action in (
+            ("분사 타이머", self._cancel_timer),
             ("워터펌프", self.pump.off),
             ("서보", self._home),
             ("LED", self.led.off),
@@ -315,6 +333,9 @@ class HardwareController:
 
     def close(self):
         """프로그램을 끝낼 때 부름. 모든 장치를 끄고 핀을 반납합니다. (펌프가 가장 먼저)"""
+        with self._lock:
+            self._cancel_timer()     # 닫은 뒤에 타이머가 펌프를 켜지 않게
+            self.state = "종료"
         for name, device in (("워터펌프", self.pump), ("서보", self.servo), ("LED", self.led),
                              ("부저", self.buzzer), ("환풍기", self.fan)) + (
                              (("스피커", self.speaker),) if self.speaker else ()):
@@ -388,18 +409,98 @@ class HardwareController:
     def _say_stop(self):
         if self.speaker: self.speaker.stop()
     def _cancel_spray_notice(self):
-        """분사 전에 카운트다운을 취소할 때: 나오고 있거나 기다리던 분사 안내를 끊고 대피 방송으로 돌아감.
-        ("곧 분사"라고 방송하는데 물이 안 나가는 일이 없게. 불이 다시 보이면 안내부터 다시 함)"""
-        if self.speaker is not None and self.wait_sec == COUNTDOWN_SEC:
+        """분사 전에 카운트다운을 취소할 때: 분사 타이머를 멈추고, 나오고 있거나 기다리던 분사 안내를 끊고
+        대피 방송으로 돌아감. ("곧 분사"라고 방송하는데 물이 안 나가는 일이 없게. 불이 다시 보이면 안내부터 다시 함)"""
+        self._cancel_timer()
+        if self.speaker is not None and self.with_notice:
             self.speaker.announce("danger")
-    def _request_spray_notice(self):
-        self.t0 = time.monotonic()
-        if self.speaker: self.speaker.request_once("spray")
-    def _spray_notice_started(self):
-        """카운트다운 기준 시각. 안내 없는 재분사이거나 스피커가 없으면 조준한 시각(self.t0)"""
-        if self.wait_sec == RESPRAY_WAIT_SEC or self.speaker is None:
-            return self.t0
-        return self.speaker.started_at("spray")
+
+    # ---- 분사 시각 맞추기 ----
+    # 예전에는 update()(0.5초 주기)가 "시작 시각 + COUNTDOWN_SEC"를 지났는지 확인할 때 펌프를 켰음.
+    #   1) 방송 시작 시각은 재생 프로그램을 띄운 시각이라, 실제 소리(블루투스 지연 포함)보다 빠름
+    #   2) COUNTDOWN_SEC는 사람이 적은 숫자라 방송 속 "…2, 1" 끝과 맞지 않음 (값에 따라 빠르거나 늦음)
+    #   3) 확인을 0.5초마다 하므로 예정 시각보다 0~0.5초(판단이 오래 걸린 회차는 더) 늦게 켜짐. 늦는 정도가 매번 다름
+    # → 방송이 '끝난' 순간을 스피커가 바로 알려 주고(_onNoticeEnd), 예정 시각에 타이머가 바로 펌프를 켬
+    def _spray_deadline(self, now):
+        """분사 예정 시각(time.monotonic). 방송이 아직 나오는 중이라 모르면 None"""
+        if not self.with_notice:
+            return self.t0 + self.wait_sec               # 재분사·스피커 없음: 조준한 시각 기준
+        started = self.speaker.started_at("spray")
+        if started is None:
+            return None                                  # 앞 방송(대피)이 끝나길 기다리는 중
+        finished = self.speaker.finished_at("spray")
+        if finished is not None:
+            return finished + max(0.0, SPRAY_AFTER_NOTICE_SEC)
+        if self.speaker.is_playing("spray"):
+            if now - started >= NOTICE_TIMEOUT_SEC:      # 재생 프로그램이 멈춘 것으로 보고 분사 (불을 끄는 게 우선)
+                return now
+            return None
+        return started + self.wait_sec                   # 방송 실패(파일·스피커 오류): 방송 길이만큼 기다린 뒤 분사
+
+    def _countdown(self, now):
+        """카운트다운 중 매 update()에서: 예정 시각이 지났으면 바로 분사, 아직이면 그 시각에 타이머를 맞춤"""
+        deadline = self._spray_deadline(now)
+        if deadline is None:
+            started = self.speaker.started_at("spray") if self.speaker else None
+            self._note("분사 안내 방송 대기 중 (대피 방송이 끝나면 시작)" if started is None
+                       else "분사 안내 방송 중 → 방송이 끝나는 순간 분사")
+            return
+        left = int(deadline - now + 0.999)               # 남은 초 (올림)
+        if left > 0 and left != self.last_count:
+            print(f"    [카운트다운] {left}")
+            self.last_count = left
+        self._schedule_spray(deadline, now)
+
+    def _schedule_spray(self, deadline, now):
+        """잠금을 잡은 상태에서 부름. 예정 시각이 지났으면 바로 분사, 아니면 그 시각에 타이머"""
+        if deadline <= now:
+            self._start_spray()
+            return
+        if self._timer is not None and self.spray_at == deadline:
+            return                                       # 같은 시각으로 이미 맞춰 둠
+        self._cancel_timer()
+        self.spray_at = deadline
+        self._timer = threading.Timer(deadline - now, self._onSprayTimer, args=(deadline,))
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _cancel_timer(self):
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer, self.spray_at = None, None
+
+    def _onNoticeEnd(self, name, finished):
+        """스피커 스레드가 부름: 방송이 끝까지 재생된 순간. 분사 안내였으면 바로(또는 SPRAY_AFTER_NOTICE_SEC 뒤) 분사"""
+        if name != "spray":
+            return
+        with self._lock:
+            if self.state != "카운트다운" or not self.with_notice:
+                return
+            self._schedule_spray(finished + max(0.0, SPRAY_AFTER_NOTICE_SEC), time.monotonic())
+
+    def _onSprayTimer(self, deadline):
+        """타이머 스레드가 부름: 분사 예정 시각"""
+        with self._lock:
+            if self.spray_at != deadline:                # 그 사이 취소되거나 다른 시각으로 바뀜
+                return
+            self._timer, self.spray_at = None, None
+            self._start_spray()
+
+    def _start_spray(self):
+        """잠금을 잡은 상태에서 부름. 지금 분사해도 되는지 마지막으로 확인하고 펌프 ON
+        (타이머는 update() 사이에 불리므로, 그 사이 들어온 명령으로 리셋·불 꺼짐·센서 무효를 다시 확인)"""
+        c = self.cmd
+        if self.state != "카운트다운" or c.get("level", 0) != 3:
+            return
+        if not (c.get("fire_present") and c.get("fire_points")) or c.get("fire_cleared"):
+            return      # 불 없음·센서 무효 → 다음 update()가 취소하거나, 불이 다시 보이면 그때 분사
+        if self.unknown_since is not None or self.aim_result is None:
+            return
+        result, point = self.aim_result, self.aim_point
+        if self.pump.on(self.pump.power_for(result["distance"])):
+            self.spray_count += 1
+            self._go("분사중", f"워터펌프 ON {self.pump.power * 100:.0f}% "
+                              f"({self._where(point, result)}, {self.spray_count}/{SPRAY_MAX_COUNT}회)")
     
     def _update_roi_worker(self, level, inside):
         """ROI 안 작업자 여부가 바뀌었을 때만: 다음 반복 방송을 ROI 안내 ↔ 기본 방송으로 교체"""

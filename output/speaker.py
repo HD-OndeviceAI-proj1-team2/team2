@@ -9,7 +9,10 @@
 # 쓰는 방법 (output_controller.py에서)
 #   speaker.announce("warn")      지금 방송을 끊고 바로 재생 + repeat_sec마다 반복 (경고·주의·대피)
 #   speaker.request_once("spray") 지금 방송이 끝나면 1번 재생, 그다음 반복 방송으로 돌아감
-#   speaker.started_at("spray")   그 1번 방송이 실제로 시작된 시각 (아직이면 None) — 분사 카운트다운 기준
+#   speaker.started_at("spray")   그 1번 방송이 실제로 시작된 시각 (아직이면 None)
+#   speaker.finished_at("spray")  그 방송이 끝까지 재생되고 끝난 시각 (아직·실패·끊김이면 None) — 분사 시각 기준
+#   speaker.is_playing("spray")   지금 그 방송이 나오고 있는지
+#   speaker.add_finish_listener(fn) 방송이 끝까지 재생되면 바로 fn(이름, 끝난 시각)을 부름 (0.5초 주기를 기다리지 않음)
 #   speaker.stop()                모두 끄기 (정상·리셋)
 #   speaker.status()              관제 화면용 상태
 #
@@ -47,6 +50,8 @@ class Speaker(Device):
         self._repeat = None          # 반복할 방송 이름
         self._next_at = None         # 다음 반복 재생 시각 (time.monotonic)
         self._started = {}           # {방송 이름: 마지막으로 시작한 시각}
+        self._finished = {}          # {방송 이름: 마지막으로 끝까지 재생되고 끝난 시각}
+        self._listeners = []         # 방송이 끝까지 재생되면 부를 함수 fn(이름, 끝난 시각)
         self.error = None            # 스피커 연결·재생 고장 이유 (정상이면 None)
         self.player_error = None     # 재생 프로그램이 없을 때 (설치하기 전까지 계속 남음)
 
@@ -76,7 +81,8 @@ class Speaker(Device):
         with self._lock:
             if name in self._queue or name == self._playing:   # 이미 대기 중이거나 재생 중이면 또 넣지 않음
                 return                                         # (재생 중에 지우면 같은 안내가 두 번 나와 분사가 늦어짐)
-            self._started.pop(name, None)          # started_at(name)이 이번 요청 기준이 되도록
+            self._started.pop(name, None)          # started_at·finished_at(name)이 이번 요청 기준이 되도록
+            self._finished.pop(name, None)
             self._queue.append(name)
 
     def set_repeat(self, name):
@@ -91,6 +97,21 @@ class Speaker(Device):
         """그 방송이 마지막으로 시작된 시각(time.monotonic). 아직 시작 안 했으면 None"""
         with self._lock:
             return self._started.get(name)
+
+    def finished_at(self, name):
+        """그 방송이 끝까지 재생되고 끝난 시각(time.monotonic). 아직이거나 실패·중간에 끊겼으면 None"""
+        with self._lock:
+            return self._finished.get(name)
+
+    def is_playing(self, name):
+        """지금 그 방송이 나오고 있는지 (재생 프로그램이 아직 안 끝났는지)"""
+        with self._lock:
+            return self._playing == name
+
+    def add_finish_listener(self, fn):
+        """방송이 끝까지 재생되면 fn(이름, 끝난 시각)을 부름. 재생 감시 스레드에서 불리므로 fn은 빨리 끝나야 함"""
+        with self._lock:
+            self._listeners.append(fn)
 
     def stop(self):
         with self._lock:
@@ -122,9 +143,8 @@ class Speaker(Device):
                 next_sink_check = now + SINK_CHECK_SEC
                 self._checkSink()
             with self._lock:
-                if self._proc is not None and self._proc.poll() is None:
-                    continue                                    # 아직 재생 중
-                self._proc, self._playing = None, None
+                if self._proc is not None:
+                    continue                                    # 아직 재생 중 (끝나면 _waitEnd가 비움)
                 if self._queue:                                 # 1번짜리 방송이 먼저
                     name = self._queue.pop(0)
                     self._play(name, now)
@@ -150,10 +170,34 @@ class Speaker(Device):
             self._proc = subprocess.Popen(self.player + [path], stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self._playing = name
+            # 재생이 끝나는 순간을 바로 알기 위해 프로그램마다 기다리는 스레드를 하나 둠 (POLL_SEC 오차 없음)
+            threading.Thread(target=self._waitEnd, args=(self._proc, name), name="speaker-wait", daemon=True).start()
             print(f"    [스피커] 방송: {name}")
         except Exception as e:
             self.error = f"재생 실패: {e}"
             print(f"    [스피커] {self.error}")
+
+    def _waitEnd(self, proc, name):
+        """재생 프로그램 하나가 끝날 때까지 기다렸다가 끝난 시각을 남김 (별도 스레드)
+        끝까지 정상 재생(종료 코드 0)됐을 때만 '끝남'으로 기록하고 listener를 부름.
+        _kill로 끊긴 방송이나 재생 오류(스피커 끊김 등)는 기록하지 않음 → 분사 쪽은 방송 실패로 보고 따로 처리"""
+        code = proc.wait()
+        t = time.monotonic()
+        with self._lock:
+            if proc is not self._proc:          # 이미 _kill로 끊김 (다른 방송으로 교체·정지)
+                return
+            self._proc, self._playing = None, None
+            if code != 0:
+                self.error = f"재생 실패: {name} (종료 코드 {code})"
+                print(f"    [스피커] {self.error}")
+                return
+            self._finished[name] = t
+            listeners = list(self._listeners)
+        for fn in listeners:                    # 잠금 밖에서 부름 (fn이 스피커 함수를 불러도 멈추지 않게)
+            try:
+                fn(name, t)
+            except Exception as e:
+                print(f"    [스피커] 방송 끝 알림 처리 실패: {e}")
 
     def _kill(self):
         """잠금을 잡은 상태에서 부름. 지금 재생 중인 방송을 끊음"""

@@ -23,9 +23,9 @@ class Config:
     # ---- 가스 (센서 단위 그대로, 예시값) ----
     GAS_DANGER: float = 200.0
 
-    WARN_HOLD_SEC: float = 1.0
-    FIRE_HOLD_SEC: float = 1.0
-    GAS_WARMUP_SEC: float = 180.0
+    WARN_HOLD_SEC: float = 1.0     # (현재 코드에서 안 씀) 경보 전 유지 시간. ROI는 T_WARN 한 번 초과로 바로 경보
+    FIRE_HOLD_SEC: float = 1.0     # (현재 코드에서 안 씀) 불 확인 유지 시간. 유효한 불 한 번으로 바로 대피
+    GAS_WARMUP_SEC: float = 180.0  # (현재 코드에서 안 씀) 실제 예열 시간은 config.yaml gas.warmup_sec
 
     # ---- ROI (RGB 좌표 px) ----
     ROI_RADIUS_PX: float = 60.0        # 뜨거운 픽셀 덩어리 기준 ROI 반지름

@@ -44,7 +44,8 @@ class ThermalMap:
         return near_t if best is None else best
 
     def hot_blobs(self, t_min: float, min_pixels: int) -> List[Tuple[Point, float]]:
-        """t_min = 40도 초과 픽셀 중 상하좌우로 붙은 것끼리 묶음 (가장 뜨거운 픽셀 RGB 좌표, 최고온도) 목록."""
+        """t_min(ROI는 T_WARN을 넘김) 초과 픽셀 중 상하좌우로 붙은 것끼리 묶음.
+        min_pixels(현재 2)칸 이상인 덩어리만 (가장 뜨거운 픽셀 RGB 좌표, 최고온도) 목록으로 돌려준다."""
         h, w = self._shape
         t = self._t
         seen = [False] * (h * w)

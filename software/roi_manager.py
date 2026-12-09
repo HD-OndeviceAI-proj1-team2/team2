@@ -84,7 +84,7 @@ class RoiManager:
             seen.add(st.roi_id)
             if is_fire:
                 fire_now.add(st.roi_id)
-                st.fire_seen_at = now             # ← 추가: 불을 마지막으로 본 시각
+                st.fire_seen_at = now             # 불을 마지막으로 본 시각
 
         # 4. 단계 판단 (이번에 안 보인 ROI도 자기 원 안의 현재 온도로 계속 판단)
         new_checks: List[RoiState] = []

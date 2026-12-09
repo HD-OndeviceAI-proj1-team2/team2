@@ -17,6 +17,15 @@ const tempText = t => finite(t) ? t.toFixed(1) + "℃" : missing;
 const batteryName = id => "배터리 " + String(id).padStart(2, "0");   // 배터리 01, 배터리 02 ...
 const checkLevels = {CHECK:1, WARN:1, DANGER:1};   // 배터리가 이 단계의 ROI와 겹치면 '확인 필요' 표시
 const svgNS = "http://www.w3.org/2000/svg";
+// 점 p가 다각형 poly(꼭짓점 [[x,y],...]) 안에 있는지 (software/battery.py _inside와 같은 방식)
+function insidePolygon([x, y], poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[j];
+    if ((y1 > y) !== (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
+}
 function shape(tag, attrs, text) {
   const node = document.createElementNS(svgNS, tag);
   for (const [key,value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -54,6 +63,9 @@ function renderMap(s, size) {
   renderBatteryCheck(checks);
   for (const r of s.rois ?? []) {
     if (r.extinguished) continue;   // ← 추가: 진화된 불의 ROI는 화면에 안 그림
+    // 온도 ROI의 중심(가장 뜨거운 점)이 배터리 영역 안이면 원은 숨기고 배터리 강조만 보여 줌.
+    // 불 ROI(위치·분사 지점)와 배터리 밖의 열은 그대로 표시. 판단은 바뀌지 않음 (화면 표시만)
+    if (!r.from_fire && Object.values(s.zones ?? {}).some(z => z?.length && insidePolygon(r.center, z))) continue;
     const [x,y] = r.center, color = colors[r.level] ?? "var(--gray)";
     const label = r.roi_id + " " + tempText(r.temp);
     const circle = shape("circle", {cx:x,cy:y,r:r.radius,fill:color,"fill-opacity":0.09,

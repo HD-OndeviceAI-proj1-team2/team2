@@ -49,7 +49,7 @@
     "pump_y": 17.7,
     "center_heading": -174.584,
     "reverse": true,
-    "trim": 10.0,
+    "trim": 9.5,
     "gain": 1.007,
     "servo_min": -90.0,
     "servo_max": 90.0

@@ -74,8 +74,8 @@ class Speaker(Device):
         """지금 방송이 끝나면 1번 재생. 끝나면 반복 방송으로 돌아감 (바로 한 번 재생 후 repeat_sec마다)."""
         self.check_open()
         with self._lock:
-            if name in self._queue:          # ← 추가: 이미 대기 중이면 또 넣지 않음
-                return
+            if name in self._queue or name == self._playing:   # 이미 대기 중이거나 재생 중이면 또 넣지 않음
+                return                                         # (재생 중에 지우면 같은 안내가 두 번 나와 분사가 늦어짐)
             self._started.pop(name, None)          # started_at(name)이 이번 요청 기준이 되도록
             self._queue.append(name)
 

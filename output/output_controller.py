@@ -24,9 +24,14 @@ cmd 딕셔너리에서 쓰는 값
 
 대피 대응 순서
   대피 진입 → 빨간 LED 깜빡임·부저 빠르게·환풍기 ON
-  불이 FIRE_CONFIRM_SEC 이상 보임 → 서보 조준 → COUNTDOWN_SEC 후 펌프 ON (거리에 맞는 세기)
+  불이 FIRE_CONFIRM_SEC 이상 보임 → 서보 조준 → 분사 안내 시작 후 COUNTDOWN_SEC 뒤 펌프 ON (거리에 맞는 세기)
   분사 중 불이 움직이면 다시 조준하고 세기도 거리에 맞게 바꿈
   불 꺼짐 → 펌프 OFF, 서보 중앙 (LED·부저·환풍기는 대피 유지)
+  분사 전에 취소됨(불 꺼짐·조준 불가) → 나오던 분사 안내도 끊음. 불이 다시 보이면 안내부터 다시
+  이번 대피에서 실제로 분사한 적이 있으면 → 다음 분사는 안내 없이 RESPRAY_WAIT_SEC 뒤
+  센서 데이터가 잠깐 무효(불 '모름', main.py가 fire_present=None으로 보냄)
+    → FIRE_UNKNOWN_GRACE_SEC 동안은 카운트다운·분사를 그대로 유지 (열화상이 한 번 끊겼다고 취소하지 않음)
+      단, 펌프를 새로 켜지는 않음. 유예가 지나도 모르면 '불 없음'과 똑같이 처리
   최대 분사 시간(PUMP_MAX_SEC) → 펌프가 저절로 꺼짐. 불이 남아 있으면 다시 확인·카운트다운 후 분사
   분사 SPRAY_MAX_COUNT회 → 더 분사하지 않고 서보 중앙 (리셋 전까지)
   정상(리셋) → 모두 OFF, 서보 중앙
@@ -46,9 +51,11 @@ import time
 from calibration.servo_aim import loadAimCalculator, loadSprayTable
 from output import Buzzer, Fan, Led, Servo, WaterPump, actuators_config
 
-COUNTDOWN_SEC = 12           # 첫 분사: 분사 안내 방송이 '시작'된 뒤 분사까지 (방송 11초 + 여유 1초)
-RESPRAY_WAIT_SEC = 0         # 같은 대피 중 두 번째 분사부터: 조준 뒤 분사까지 (안내 방송 없음)
+COUNTDOWN_SEC = 15           # 첫 분사: 분사 안내 방송이 '시작'된 뒤 분사까지 (방송 약 12초 + 여유 3초)
+RESPRAY_WAIT_SEC = 0         # 같은 대피 중 실제로 분사한 뒤의 재분사: 조준 뒤 분사까지 (안내 방송 없음)
 FIRE_CONFIRM_SEC = 0.5       # 불이 이 시간(초) 이상 계속 보여야 조준 시작 (짧게 번쩍인 오감지 무시)
+FIRE_UNKNOWN_GRACE_SEC = 2.0 # 카운트다운·분사 중 센서가 잠깐 무효(불 '모름')여도 이 시간(초)까지는 그대로 유지
+                             # (열화상 I2C 오류 한 번 → 약 1초 무효 후 복구. 이보다 길면 '불 없음'처럼 취소·정지)
 PUMP_MAX_SEC = 8.0           # 안전장치: 한 번 분사의 최대 시간 (초). 지나면 불이 있어도 펌프가 저절로 꺼짐
 SPRAY_MAX_COUNT = 3          # 안전장치: 대피 한 번(리셋 전까지)에 분사할 수 있는 최대 횟수 (가정값, 결정 필요)
 HOME_ANGLE = 0               # 평상시 서보 각도 (도)
@@ -118,8 +125,8 @@ class HardwareController:
         self.led.on("green")         # 정상 단계로 시작 → 초록 LED ON
         
         self.speaker = speaker       # None이면 방송 없이 지금처럼 동작
-        self.spray_notice_done = False   # 이번 대피에서 분사 안내 방송이 이미 시작됐는지
         self.wait_sec = COUNTDOWN_SEC    # 이번 카운트다운에서 기다릴 시간
+        self.unknown_since = None        # 카운트다운·분사 중 불이 '모름'(센서 무효)이 된 시각 (유예 계산용)
 
         self.roi_worker = None           # 마지막으로 반영한 'ROI에 작업자 있음' 값 (바뀔 때만 방송 교체)
 
@@ -184,12 +191,25 @@ class HardwareController:
             self.fan.on()
             self.spray_count = 0
             self.fire_since = None
-            self.spray_notice_done = False
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
             self._announce("danger")
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
         point = self._pick(c["fire_points"]) if fire else None
+
+        # ---- 센서 잠깐 무효(불 '모름') → 카운트다운·분사는 유예 시간 동안 그대로 ----
+        # main.py는 카메라·열화상 데이터가 무효이면 fire_present=None으로 보냄. 판단 엔진의 '불 꺼짐'(fire_cleared)과 달리
+        # 불이 꺼졌다는 뜻이 아니므로, 열화상이 한 번 끊겼다고 카운트다운을 취소하거나 분사를 멈추지 않음 (ADR-0005)
+        # 유예 중에는 펌프를 새로 켜지 않음 (카운트다운이 끝나도 불이 다시 보일 때 분사)
+        unknown = c.get("fire_present") is None and not c.get("fire_cleared")
+        if fire or not unknown:
+            self.unknown_since = None
+        elif self.state in ("카운트다운", "분사중"):
+            if self.unknown_since is None:
+                self.unknown_since = now
+            if now - self.unknown_since < FIRE_UNKNOWN_GRACE_SEC:
+                self._note(f"센서 데이터 무효 → {FIRE_UNKNOWN_GRACE_SEC:g}초까지 {self.state} 유지")
+                return
 
         # ---- 불 없음 → 펌프 OFF, 서보 중앙 ----
         if not fire:
@@ -199,7 +219,8 @@ class HardwareController:
                 self.pump.off()
                 self._after_spray("불 꺼짐 → 워터펌프 OFF, 서보 중앙 (대피 유지)")
             elif self.state == "카운트다운":
-                self._go("경보중", "카운트다운 중 불 사라짐 → 분사 취소, 서보 중앙")
+                self._cancel_spray_notice()
+                self._go("경보중", "카운트다운 중 불 사라짐(또는 센서 무효 지속) → 분사 취소, 서보 중앙")
             self._home()
             return
 
@@ -225,10 +246,10 @@ class HardwareController:
                 return
             self.servo.hold(True)        # 분사가 끝날 때까지 서보를 붙잡음 (힘이 풀리면 물 압력·호스에 노즐이 밀림)
             self.t0, self.last_count = now, None
-            if self.spray_notice_done:                     # 이번 대피에서 이미 안내함 → 안내 없이
+            if self.spray_count > 0:                       # 이번 대피에서 실제로 분사한 적 있음 → 안내 없이
                 self.wait_sec = RESPRAY_WAIT_SEC
                 msg = f"{self._where(point, result)} 조준, 안내 생략 → {RESPRAY_WAIT_SEC}초 후 분사"
-            else:                                          # 첫 분사 → 안내 방송 요청
+            else:                                          # 첫 분사(분사 전에 취소된 경우 포함) → 안내 방송 요청
                 self.wait_sec = COUNTDOWN_SEC
                 if self.speaker is not None:
                     self.speaker.request_once("spray")
@@ -240,6 +261,7 @@ class HardwareController:
             result = self._aim(point)
             if result is None:
                 self.servo.hold(False)
+                self._cancel_spray_notice()
                 self._go("경보중", "조준할 수 없음 → 카운트다운 취소")
                 return
 
@@ -247,7 +269,6 @@ class HardwareController:
             if started is None:
                 self._note("분사 안내 방송 대기 중 (대피 방송이 끝나면 시작)")
                 return
-            self.spray_notice_done = True                  # ← 추가: 안내가 실제로 시작된 뒤에야 '안내함'
 
             left = self.wait_sec - int(now - started)      # ← COUNTDOWN_SEC → self.wait_sec
             if left > 0 and left != self.last_count:
@@ -290,6 +311,7 @@ class HardwareController:
                 print(f"    [하드웨어] {name} 끄기 실패: {e}")
         self.fire_since = None
         self.target = None
+        self.unknown_since = None
 
     def close(self):
         """프로그램을 끝낼 때 부름. 모든 장치를 끄고 핀을 반납합니다. (펌프가 가장 먼저)"""
@@ -365,6 +387,11 @@ class HardwareController:
         if self.speaker: self.speaker.announce(name)
     def _say_stop(self):
         if self.speaker: self.speaker.stop()
+    def _cancel_spray_notice(self):
+        """분사 전에 카운트다운을 취소할 때: 나오고 있거나 기다리던 분사 안내를 끊고 대피 방송으로 돌아감.
+        ("곧 분사"라고 방송하는데 물이 안 나가는 일이 없게. 불이 다시 보이면 안내부터 다시 함)"""
+        if self.speaker is not None and self.wait_sec == COUNTDOWN_SEC:
+            self.speaker.announce("danger")
     def _request_spray_notice(self):
         self.t0 = time.monotonic()
         if self.speaker: self.speaker.request_once("spray")

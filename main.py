@@ -625,14 +625,17 @@ def main() -> None:
             # ----------------------------------------------------------
             hw_command = decision.hardware
 
-            # 카메라 데이터가 유효하지 않으면 자동 분사 차단
+            # 카메라 데이터가 유효하지 않으면 자동 분사 차단 (불 '모름')
             # 경보 단계 자체는 유지
+            # fire_cleared도 '모름'으로: AI 카메라가 끊기면 엔진은 불이 1초 안 보인 것을 '불 꺼짐'으로 판단하는데,
+            # 실제로 꺼진 게 아니므로 하드웨어는 유예(FIRE_UNKNOWN_GRACE_SEC) 동안 카운트다운·분사를 유지함
             if not vision_valid or not thermal_valid:
                 hw_command = replace(
                     hw_command,
                     workers_present=None,
                     fire_present=None,
                     fire_points=None,
+                    fire_cleared=None,
                     worker_in_roi=None
                 )
 

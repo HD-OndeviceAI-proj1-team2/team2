@@ -50,6 +50,8 @@ class RoiState:
     warn_since: Optional[float] = None   # 경보 타이머 (None = 꺼짐)
     hot_since: Optional[float] = None
     fire_since: Optional[float] = None
+    fire_seen_at: Optional[float] = None   # ← 추가: 이 ROI 안에서 불을 마지막으로 본 시각
+    extinguished: bool = False             # ← 추가: 불이 있던 ROI인데 1초 넘게 불이 안 보임 (진화됨)
     reason: str = ""
 
 

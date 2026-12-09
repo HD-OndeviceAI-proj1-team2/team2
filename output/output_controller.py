@@ -121,6 +121,8 @@ class HardwareController:
         self.spray_notice_done = False   # 이번 대피에서 분사 안내 방송이 이미 시작됐는지
         self.wait_sec = COUNTDOWN_SEC    # 이번 카운트다운에서 기다릴 시간
 
+        self.roi_worker = None           # 마지막으로 반영한 'ROI에 작업자 있음' 값 (바뀔 때만 방송 교체)
+
     # ------------------------------------------------------------------
     def handle_command(self, cmd: dict):
         """판단 코드가 부름. 값만 저장하고 바로 끝남."""
@@ -148,17 +150,28 @@ class HardwareController:
             # 주의
             elif level == 1:
                 self.led.blink("yellow")
+                if c.get("worker_in_roi"):
+                    self.buzzer.beep("urgent")
+                else:
+                    self.buzzer.off()
                 self._go("대기", "CHECK → 노란 LED 깜빡임")
-                self._announce("check")
+                self.roi_worker = bool(c.get("worker_in_roi"))
+                self._announce("warn_roi" if self.roi_worker else "check")
 
             # 경보
             elif level == 2:
                 self.led.on("yellow")
+                self.buzzer.beep("urgent" if c.get("worker_in_roi") else "fast")
                 self._go("대기", "WARN → 노란 LED ON")
-                self._announce("warn")
+                self.roi_worker = bool(c.get("worker_in_roi"))
+                self._announce("warn_roi" if self.roi_worker else "warn")
 
             # 이전 단계 갱신
             self.prev_level = level
+
+        # ---- 주의·경고 중 ROI 작업자 변화 → 다음 반복 방송 교체 (매 0.5초 확인) ----
+        if level in (1, 2):
+            self._update_roi_worker(level, bool(c.get("worker_in_roi")))
 
         # ---- 대피 단계에서만 아래 로직 실행 ----
         if level != 3:
@@ -174,18 +187,6 @@ class HardwareController:
             self.spray_notice_done = False
             self._go("경보중", f"대피 진입 (원인 {c.get('cause')}, 사람 {c.get('workers_present')})")
             self._announce("danger")
-
-        # ---- 작업자 인터록: 작업자가 있거나 모르면 조준·분사 안 함 ----
-        """
-        if c.get("workers_present") is not False:
-            self.fire_since = None
-            if self.state in ("카운트다운", "분사중"):
-                self.pump.off()
-                self._after_spray("작업자 있음 → 분사 중지 (작업자 인터록)")
-            self._home()
-            self._note("작업자가 있어(또는 확인 불가) 조준·분사를 기다립니다.")
-            return
-        """
 
         fire = bool(c.get("fire_present")) and bool(c.get("fire_points")) and not c.get("fire_cleared")
         point = self._pick(c["fire_points"]) if fire else None
@@ -372,3 +373,15 @@ class HardwareController:
         if self.wait_sec == RESPRAY_WAIT_SEC or self.speaker is None:
             return self.t0
         return self.speaker.started_at("spray")
+    
+    def _update_roi_worker(self, level, inside):
+        """ROI 안 작업자 여부가 바뀌었을 때만: 다음 반복 방송을 ROI 안내 ↔ 기본 방송으로 교체"""
+        if inside == self.roi_worker:
+            return                                   # 그대로면 아무것도 안 함 (0.5초마다 다시 부르지 않음)
+        self.roi_worker = inside
+        base = "check" if level == 1 else "warn"
+        name = "warn_roi" if inside else base
+        if self.speaker:
+            self.speaker.set_repeat(name)
+        self._note(f"ROI 작업자 {'있음' if inside else '없음'} → 다음 반복 방송: {name}")
+            

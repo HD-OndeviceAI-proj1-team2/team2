@@ -177,10 +177,6 @@ class HardwareController:
         if level != 3:
             return
 
-        # ---- 대피 단계에서만 아래 로직 실행 ----
-        if level != 3:
-            return
-
         # ---- 대피 진입 ----
         if self.state == "대기":
             self.led.blink("red")
@@ -378,14 +374,14 @@ class HardwareController:
             return self.t0
         return self.speaker.started_at("spray")
     
-        def _update_roi_worker(self, level, inside):
-            """ROI 안 작업자 여부가 바뀌었을 때만: 다음 반복 방송을 ROI 안내 ↔ 기본 방송으로 교체"""
-            if inside == self.roi_worker:
-                return                                   # 그대로면 아무것도 안 함 (0.5초마다 다시 부르지 않음)
-            self.roi_worker = inside
-            base = "check" if level == 1 else "warn"
-            name = "warn_roi" if inside else base
-            if self.speaker:
-                self.speaker.set_repeat(name)
-            self._note(f"ROI 작업자 {'있음' if inside else '없음'} → 다음 반복 방송: {name}")
+    def _update_roi_worker(self, level, inside):
+        """ROI 안 작업자 여부가 바뀌었을 때만: 다음 반복 방송을 ROI 안내 ↔ 기본 방송으로 교체"""
+        if inside == self.roi_worker:
+            return                                   # 그대로면 아무것도 안 함 (0.5초마다 다시 부르지 않음)
+        self.roi_worker = inside
+        base = "check" if level == 1 else "warn"
+        name = "warn_roi" if inside else base
+        if self.speaker:
+            self.speaker.set_repeat(name)
+        self._note(f"ROI 작업자 {'있음' if inside else '없음'} → 다음 반복 방송: {name}")
             

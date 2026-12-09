@@ -61,7 +61,7 @@ gas:
   channel: 0                 # PCF8591 입력 채널 (IN0 → 0)
   danger_value: 130            # [GAS_DANGER_VALUE] ADC 값(0~255) 이 이상이면 대피 후보 (REQ-023, 실측값)
   hold_sec: 1.0              # [GAS_HOLD_SEC]
-  warmup_sec: 180           # [GAS_WARMUP_SEC] 예열 시간. 이 시간 전 값은 판단에 쓰지 않음 (REQ-017)
+  warmup_sec: 10            # [GAS_WARMUP_SEC] 예열 시간. 이 시간 전 값은 판단에 쓰지 않음 (REQ-017). 시연용 10초 (기준 180초)
                              # 확인 필요: 켠 뒤 값이 안정될 때까지 걸리는 시간을 재서 채우기
 
 
